@@ -7,8 +7,9 @@ import httpx
 import pytest
 from openai import APIStatusError, APITimeoutError
 
-from invoice_processor.agents import AgentError, Case, GrokAgents, Toolbox, _document
+from invoice_processor.agents import AgentError, Case, Toolbox
 from invoice_processor.config import DEFAULT_SETTINGS
+from invoice_processor.live_agents import GrokAgents, _document
 from invoice_processor.models import Review, SecondCheck
 from invoice_processor.readers import read_invoice
 from invoice_processor.validation import validate

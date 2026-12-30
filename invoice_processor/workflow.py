@@ -8,6 +8,7 @@ The second check runs only for invoices over the threshold.
 """
 
 import operator
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Annotated, TypedDict
@@ -38,6 +39,7 @@ from .validation import validate
 
 class State(TypedDict, total=False):
     path: str
+    agents: Agents
     read_error: str
     invoice: Invoice
     report: ValidationReport
@@ -58,6 +60,13 @@ class State(TypedDict, total=False):
 
 def _event(stage: str, message: str) -> dict:
     return {"events": [Event(stage=stage, message=message)]}
+
+
+def _said(agents: Agents, stage: str, *messages: str) -> dict:
+    """Events from an agent, after any note that the model changed."""
+    changes = [Event(stage="backup", message=n) for n in agents.take_notices()]
+    said = [Event(stage=stage, message=m, model=agents.active) for m in messages]
+    return {"events": changes + said}
 
 
 def _same_value(misread: Misread, invoice: Invoice) -> bool:
@@ -91,11 +100,27 @@ class InvoiceWorkflow:
         self._send_payment = send_payment
         self._graph = self._build()
 
-    def process(self, path: str | Path) -> Result:
-        """Take one invoice from file to decision, and payment if approved."""
+    def process(self, path: str | Path, on_event: Callable[[Event], None] | None = None) -> Result:
+        """Take one invoice from file to decision, and payment if approved.
+
+        on_event is called as each step finishes, so progress can be shown and
+        logged while the invoice is still being worked on.
+        """
         if not Path(path).is_file():
             raise FileNotFoundError(f"Invoice not found: {path}")
-        state = self._graph.invoke({"path": str(path), "revisions": 0, "rereads": 0, "events": []})
+        start: State = {
+            "path": str(path),
+            "agents": self._agents.fresh(),
+            "revisions": 0,
+            "rereads": 0,
+            "events": [],
+        }
+        state, reported = start, 0
+        for state in self._graph.stream(start, stream_mode="values"):
+            for event in state["events"][reported:]:
+                if on_event:
+                    on_event(event)
+            reported = len(state["events"])
         return Result(
             source_file=Path(path).name,
             mode=self._agents.mode,
@@ -138,11 +163,14 @@ class InvoiceWorkflow:
 
     def _intake(self, state: State) -> dict:
         try:
-            invoice, notes = take_in(state["path"], self._agents, state.get("reread_feedback"))
+            invoice, notes = take_in(state["path"], state["agents"], state.get("reread_feedback"))
         except InvoiceReadError as error:
             return {"read_error": str(error), **_event("intake", f"Could not read: {error}")}
-        events = [Event(stage="intake", message=n) for n in notes]
-        return {"invoice": invoice, "read_error": "", "events": events}
+        if can_reread(state["path"]):
+            events = _said(state["agents"], "intake", *notes)
+        else:
+            events = {"events": [Event(stage="intake", message=n) for n in notes]}
+        return {"invoice": invoice, "read_error": "", **events}
 
     def _validate(self, state: State) -> dict:
         report = validate(state["invoice"], self._database, self._settings, self._as_of)
@@ -170,42 +198,44 @@ class InvoiceWorkflow:
     def _review(self, state: State) -> dict:
         reconsidering = state.get("critique") is not None
         try:
-            review = self._agents.review(self._case(state))
+            review = state["agents"].review(self._case(state))
         except AgentError as error:
-            return self._agent_failed("review", error)
+            return self._agent_failed(state, "review", error)
         return {
             "review": review,
             "revisions": state["revisions"] + int(reconsidering),
-            **_event("review", f"VP agent says {review.decision}: {review.summary}"),
+            **_said(state["agents"], "review", f"VP agent says {review.decision}: {review.summary}"),
         }
 
     def _critique(self, state: State) -> dict:
         case = self._case(state)
         case.feedback = []
         try:
-            critique = self._agents.critique(case, state["review"])
+            critique = state["agents"].critique(case, state["review"])
         except AgentError as error:
-            return self._agent_failed("critique", error)
+            return self._agent_failed(state, "critique", error)
         verdict = "Critic agrees" if critique.agrees else "Critic disagrees: "
         message = verdict + ("" if critique.agrees else "; ".join(critique.problems))
-        return {"critique": critique, **_event("critique", message)}
+        return {"critique": critique, **_said(state["agents"], "critique", message)}
 
     def _second_check(self, state: State) -> dict:
         tools = Toolbox(self._database)
         try:
-            check = self._agents.second_check(self._case(state), state["review"], tools)
+            check = state["agents"].second_check(self._case(state), state["review"], tools)
         except AgentError as error:
-            return self._agent_failed("second check", error)
+            return self._agent_failed(state, "second check", error)
         real = [m for m in check.misreads if not _same_value(m, state["invoice"])]
         check = check.model_copy(update={"misreads": real})
         verdict = "safe to pay" if check.safe_to_pay else "not safe to pay"
         details = "; ".join(check.reasons)
         update = {
             "second_check": check,
-            "events": [
-                Event(stage="second check", message=f"Looked up: {', '.join(tools.calls)}"),
-                Event(stage="second check", message=f"Found it {verdict}: {details}"),
-            ],
+            **_said(
+                state["agents"],
+                "second check",
+                f"Looked up: {', '.join(tools.calls)}",
+                f"Found it {verdict}: {details}",
+            ),
         }
         if check.misreads:
             misreads = [f"{m.field}: the document says {m.document_says}" for m in check.misreads]
@@ -220,8 +250,10 @@ class InvoiceWorkflow:
             update["stopped_before"] = state["report"].outcome != Outcome.PASS
         return update
 
-    def _agent_failed(self, stage: str, error: AgentError) -> dict:
-        return {"agent_error": f"{stage}: {error}", **_event(stage, f"AI unavailable: {error}")}
+    def _agent_failed(self, state: State, stage: str, error: AgentError) -> dict:
+        changes = [Event(stage="backup", message=n) for n in state["agents"].take_notices()]
+        failure = Event(stage=stage, message=f"AI unavailable: {error}")
+        return {"agent_error": f"{stage}: {error}", "events": [*changes, failure]}
 
     def _decide(self, state: State) -> dict:
         decision, reasons = self._decision(state)

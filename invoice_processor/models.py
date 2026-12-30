@@ -5,7 +5,7 @@ normalize.build_invoice, turns that into an Invoice. The LLM reader will
 return a RawInvoice too, so AI output goes through the same checks.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
@@ -170,6 +170,8 @@ class Event(BaseModel):
 
     stage: str
     message: str
+    model: str | None = None  # which model said it, if any
+    at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class Result(BaseModel):

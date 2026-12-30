@@ -139,14 +139,15 @@ def build_invoice(raw: RawInvoice, source_file: str, source_text: str) -> Invoic
     for position, line in enumerate(raw.items, start=1):
         raw_name = _blank_to_none(line.name) or ""
         name, name_note = split_item_name(raw_name)
-        where = f"items[{position}]"
+        # Named in words: "items[2]" means different lines to different readers.
+        where = f"line {position} ({raw_name or 'no name'})"
         items.append(
             LineItem(
                 raw_name=raw_name,
                 name=name,
-                quantity=reader.read(f"{where}.quantity", line.quantity, parse_number),
-                unit_price=reader.read(f"{where}.unit_price", line.unit_price, parse_number),
-                line_total=reader.read(f"{where}.line_total", line.line_total, parse_number),
+                quantity=reader.read(f"{where} quantity", line.quantity, parse_number),
+                unit_price=reader.read(f"{where} unit price", line.unit_price, parse_number),
+                line_total=reader.read(f"{where} amount", line.line_total, parse_number),
                 note=_blank_to_none(line.note) or name_note,
             )
         )

@@ -100,4 +100,4 @@ def test_1007_reports_the_110_dollar_error(database):
 
 def test_1012_logs_both_letter_o_fixes():
     fixes = {c.field: c.value for c in read_invoice(INVOICES / "invoice_1012.txt").corrections}
-    assert fixes == {"invoice_date": "2026-01-26", "items[2].line_total": "3500.00"}
+    assert fixes == {"invoice_date": "2026-01-26", "line 2 (WidgetB) amount": "3500.00"}
