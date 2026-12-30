@@ -1,4 +1,4 @@
-# Invoice processing for Acme Corp
+# Acme Invoice Processor
 
 A working prototype that reads an invoice, checks it, decides whether it should
 be paid, and pays it through a mock bank call. Clean invoices go straight
@@ -60,7 +60,7 @@ The commands below use the Windows path. On macOS or Linux, use `.venv/bin/pytho
 
 | To do this | Run |
 |---|---|
-| Open the app at http://127.0.0.1:8000 | `.venv\Scripts\python web.py` |
+| Open the app at http://127.0.0.1:8000 | `.venv\Scripts\python web.py --offline` |
 | Process every sample | `.venv\Scripts\python main.py --invoice_path=data/invoices --offline` |
 | Run the tests | `.venv\Scripts\python -m pytest` |
 | Clear payments and repeat a run | add `--reset_payments` |
@@ -69,13 +69,14 @@ The commands below use the Windows path. On macOS or Linux, use `.venv/bin/pytho
 The database is created on first use. An invoice is only paid once, so running
 the same file again reports a duplicate.
 
-The app opens with a short picture tutorial. From there you can drop in an invoice,
-try a sample, or save files to the `inbox/` folder. **That folder stands in for
+The app offers a short tour the first time you open it. Drop in any file from
+`data/invoices/`, or save files to the `inbox/` folder. **That folder stands in for
 Acme's invoice email:** new files are checked without a click, then moved to
 `inbox/checked/`.
 
 **To use real AI**, copy `.env.example` to `.env`, add an xAI key, and leave out
-`--offline`. An OpenAI key is optional and adds a backup. In my tests, invoices
+`--offline`. The choice is made at startup, not in the app, so nobody can switch real
+checks off by accident. Simulated AI is always labeled at the top of the page. An OpenAI key is optional and adds a backup. In my tests, invoices
 averaged just over 1 cent each with `grok-4.3`.
 
 Results are saved in `logs/`: one JSON file per invoice, plus `audit.jsonl` with
@@ -157,7 +158,7 @@ The brief leaves these open. Limits are in
 
 ## Testing
 
-**222 automated tests** cover the rules, file formats, workflow, failover, command
+**220 automated tests** cover the rules, file formats, workflow, failover, command
 line, web app and inbox folder. They use stand-ins for the AI, so they are free and need no key.
 
 I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
