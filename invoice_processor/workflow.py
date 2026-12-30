@@ -1,0 +1,301 @@
+"""The end-to-end process as a LangGraph graph.
+
+    intake -> validate -> review <-> critique -> second check -> decide -> pay
+      ^                                              |
+      +----------- re-read once if misread ----------+
+
+The second check runs only for invoices over the threshold.
+"""
+
+import operator
+from datetime import date
+from pathlib import Path
+from typing import Annotated, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from . import payment
+from .agents import AgentError, Agents, Case, Toolbox
+from .config import DEFAULT_SETTINGS, Settings
+from .database import Database
+from .intake import can_reread, take_in
+from .models import (
+    Critique,
+    Decision,
+    Event,
+    Invoice,
+    Misread,
+    Outcome,
+    Result,
+    Review,
+    SecondCheck,
+    ValidationReport,
+)
+from .normalize import normalize_invoice_number, parse_date, parse_number
+from .readers import InvoiceReadError
+from .validation import validate
+
+
+class State(TypedDict, total=False):
+    path: str
+    read_error: str
+    invoice: Invoice
+    report: ValidationReport
+    review: Review | None
+    critique: Critique | None
+    second_check: SecondCheck | None
+    agent_error: str
+    revisions: int  # how often the reviewer has reconsidered
+    rereads: int  # how often the document has been read again
+    reread_next: bool  # the second check asked for a new reading
+    reread_feedback: list[str]
+    stopped_before: bool  # the rules stopped it before a re-read
+    decision: Decision
+    reasons: list[str]
+    paid: bool
+    events: Annotated[list[Event], operator.add]
+
+
+def _event(stage: str, message: str) -> dict:
+    return {"events": [Event(stage=stage, message=message)]}
+
+
+def _same_value(misread: Misread, invoice: Invoice) -> bool:
+    """True if a reported misread is only a formatting difference."""
+    says = misread.document_says.strip()
+    field = misread.field.strip().lower().replace(" ", "_")
+    if field == "invoice_number":
+        return normalize_invoice_number(says) == invoice.invoice_number
+    if field in ("due_date", "invoice_date"):
+        value = getattr(invoice, field)
+        return value is not None and parse_date(says) == value
+    if field in ("total", "subtotal", "tax_amount", "shipping"):
+        value = getattr(invoice, field)
+        return value is not None and parse_number(says) == value
+    return False
+
+
+class InvoiceWorkflow:
+    def __init__(
+        self,
+        database: Database,
+        agents: Agents,
+        settings: Settings = DEFAULT_SETTINGS,
+        as_of: date | None = None,
+        send_payment=payment.mock_payment,
+    ):
+        self._database = database
+        self._agents = agents
+        self._settings = settings
+        self._as_of = as_of or date.today()
+        self._send_payment = send_payment
+        self._graph = self._build()
+
+    def process(self, path: str | Path) -> Result:
+        """Take one invoice from file to decision, and payment if approved."""
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"Invoice not found: {path}")
+        state = self._graph.invoke({"path": str(path), "revisions": 0, "rereads": 0, "events": []})
+        return Result(
+            source_file=Path(path).name,
+            mode=self._agents.mode,
+            decision=state["decision"],
+            reasons=state["reasons"],
+            paid=state.get("paid", False),
+            invoice=state.get("invoice"),
+            report=state.get("report"),
+            review=state.get("review"),
+            critique=state.get("critique"),
+            second_check=state.get("second_check"),
+            events=state["events"],
+        )
+
+    def _build(self):
+        graph = StateGraph(State)
+        graph.add_node("intake", self._intake)
+        graph.add_node("validate", self._validate)
+        graph.add_node("do_review", self._review)
+        graph.add_node("do_critique", self._critique)
+        graph.add_node("do_second_check", self._second_check)
+        graph.add_node("decide", self._decide)
+        graph.add_node("pay", self._pay)
+
+        graph.add_edge(START, "intake")
+        graph.add_conditional_edges("intake", self._after_intake, ["validate", "decide"])
+        graph.add_conditional_edges("validate", self._after_validate, ["do_review", "decide"])
+        graph.add_conditional_edges("do_review", self._after_review, ["do_critique", "decide"])
+        graph.add_conditional_edges(
+            "do_critique", self._after_critique, ["do_review", "do_second_check", "decide"]
+        )
+        graph.add_conditional_edges(
+            "do_second_check", self._after_second_check, ["intake", "decide"]
+        )
+        graph.add_conditional_edges("decide", self._after_decide, ["pay", END])
+        graph.add_edge("pay", END)
+        return graph.compile()
+
+    # --- Steps ---
+
+    def _intake(self, state: State) -> dict:
+        try:
+            invoice, notes = take_in(state["path"], self._agents, state.get("reread_feedback"))
+        except InvoiceReadError as error:
+            return {"read_error": str(error), **_event("intake", f"Could not read: {error}")}
+        events = [Event(stage="intake", message=n) for n in notes]
+        return {"invoice": invoice, "read_error": "", "events": events}
+
+    def _validate(self, state: State) -> dict:
+        report = validate(state["invoice"], self._database, self._settings, self._as_of)
+        found = ", ".join(sorted(report.codes())) or "nothing to report"
+        # A fresh reading starts a fresh review.
+        return {
+            "report": report,
+            "review": None,
+            "critique": None,
+            "second_check": None,
+            "revisions": 0,
+            **_event("validation", f"Rules say {report.outcome}: {found}"),
+        }
+
+    def _case(self, state: State) -> Case:
+        critique = state.get("critique")
+        return Case(
+            invoice=state["invoice"],
+            report=state["report"],
+            settings=self._settings,
+            as_of=self._as_of,
+            feedback=critique.problems if critique and not critique.agrees else [],
+        )
+
+    def _review(self, state: State) -> dict:
+        reconsidering = state.get("critique") is not None
+        try:
+            review = self._agents.review(self._case(state))
+        except AgentError as error:
+            return self._agent_failed("review", error)
+        return {
+            "review": review,
+            "revisions": state["revisions"] + int(reconsidering),
+            **_event("review", f"VP agent says {review.decision}: {review.summary}"),
+        }
+
+    def _critique(self, state: State) -> dict:
+        case = self._case(state)
+        case.feedback = []
+        try:
+            critique = self._agents.critique(case, state["review"])
+        except AgentError as error:
+            return self._agent_failed("critique", error)
+        verdict = "Critic agrees" if critique.agrees else "Critic disagrees: "
+        message = verdict + ("" if critique.agrees else "; ".join(critique.problems))
+        return {"critique": critique, **_event("critique", message)}
+
+    def _second_check(self, state: State) -> dict:
+        tools = Toolbox(self._database)
+        try:
+            check = self._agents.second_check(self._case(state), state["review"], tools)
+        except AgentError as error:
+            return self._agent_failed("second check", error)
+        real = [m for m in check.misreads if not _same_value(m, state["invoice"])]
+        check = check.model_copy(update={"misreads": real})
+        verdict = "safe to pay" if check.safe_to_pay else "not safe to pay"
+        details = "; ".join(check.reasons)
+        update = {
+            "second_check": check,
+            "events": [
+                Event(stage="second check", message=f"Looked up: {', '.join(tools.calls)}"),
+                Event(stage="second check", message=f"Found it {verdict}: {details}"),
+            ],
+        }
+        if check.misreads:
+            misreads = [f"{m.field}: the document says {m.document_says}" for m in check.misreads]
+            update["reread_feedback"] = misreads
+            update["events"].append(
+                Event(stage="second check", message="Possible misreads: " + "; ".join(misreads))
+            )
+        reread = bool(check.misreads) and state["rereads"] < 1 and can_reread(state["path"])
+        update["reread_next"] = reread
+        if reread:
+            update["rereads"] = state["rereads"] + 1
+            update["stopped_before"] = state["report"].outcome != Outcome.PASS
+        return update
+
+    def _agent_failed(self, stage: str, error: AgentError) -> dict:
+        return {"agent_error": f"{stage}: {error}", **_event(stage, f"AI unavailable: {error}")}
+
+    def _decide(self, state: State) -> dict:
+        decision, reasons = self._decision(state)
+        return {
+            "decision": decision,
+            "reasons": reasons,
+            **_event("decision", f"{decision}: {'; '.join(reasons)}"),
+        }
+
+    def _decision(self, state: State) -> tuple[Decision, list[str]]:
+        """The rules have the last word. The agents can only make it stricter."""
+        if state.get("read_error"):
+            return Decision.HOLD, [state["read_error"]]
+        report = state["report"]
+        if report.outcome == Outcome.DUPLICATE:
+            messages = [f.message for f in report.findings if f.code == "duplicate"]
+            return Decision.DUPLICATE, messages
+        if report.outcome != Outcome.PASS:
+            blocking = [f.message for f in report.findings if f.severity in ("hold", "reject")]
+            return Decision(report.outcome), blocking
+
+        # From here the rules passed. Anything short of full agreement is a hold.
+        if state.get("stopped_before"):
+            return Decision.HOLD, ["The rules stopped this invoice until it was read again"]
+        if state.get("agent_error"):
+            return Decision.HOLD, [f"AI review incomplete ({state['agent_error']})"]
+        review, critique = state["review"], state["critique"]
+        if review.decision != "approve":
+            return Decision.HOLD, review.reasons
+        if not critique.agrees:
+            return Decision.HOLD, critique.problems
+        if report.needs_second_check:
+            check = state["second_check"]
+            if not check.safe_to_pay or check.misreads:
+                misreads = [f"{m.field}: document says {m.document_says}" for m in check.misreads]
+                return Decision.HOLD, check.reasons + misreads
+            if self._settings.human_signoff_over_threshold:
+                return Decision.HOLD, ["Passed every check; policy requires a person to sign off"]
+        return Decision.APPROVE, review.reasons
+
+    def _pay(self, state: State) -> dict:
+        invoice = state["invoice"]
+        try:
+            payment.pay(invoice, state["decision"], self._database, self._send_payment)
+        except payment.PaymentError as error:
+            return {
+                "decision": Decision.HOLD,
+                "reasons": [str(error)],
+                **_event("payment", f"Not paid: {error}"),
+            }
+        return {"paid": True, **_event("payment", f"Paid {invoice.total} to {invoice.vendor}")}
+
+    # --- Routes ---
+
+    def _after_intake(self, state: State) -> str:
+        return "decide" if state.get("read_error") else "validate"
+
+    def _after_validate(self, state: State) -> str:
+        return "decide" if state["report"].outcome == Outcome.DUPLICATE else "do_review"
+
+    def _after_review(self, state: State) -> str:
+        return "decide" if state.get("agent_error") else "do_critique"
+
+    def _after_critique(self, state: State) -> str:
+        if state.get("agent_error"):
+            return "decide"
+        if not state["critique"].agrees and state["revisions"] < 1:
+            return "do_review"
+        return "do_second_check" if state["report"].needs_second_check else "decide"
+
+    def _after_second_check(self, state: State) -> str:
+        if state.get("agent_error"):
+            return "decide"
+        return "intake" if state["reread_next"] else "decide"
+
+    def _after_decide(self, state: State) -> str:
+        return "pay" if state["decision"] == Decision.APPROVE else END
