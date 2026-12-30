@@ -286,6 +286,15 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
                     message=f"{invoice.invoice_number} was already paid to a different vendor",
                 )
             )
+        elif not paid.confirmed:
+            findings.append(
+                Finding(
+                    code="payment_unconfirmed",
+                    severity=HOLD,
+                    message=f"An earlier payment of {invoice.invoice_number} was never confirmed",
+                    next_step="Check with the bank whether the money was sent",
+                )
+            )
         elif paid.fingerprint == fingerprint(invoice):
             findings.append(
                 Finding(

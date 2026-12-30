@@ -1,4 +1,4 @@
-"""Local SQLite store: inventory, reference prices and paid invoices."""
+"""Local SQLite store: inventory, reference prices and payments."""
 
 import json
 import re
@@ -26,13 +26,14 @@ CREATE TABLE IF NOT EXISTS reference_prices (
     item TEXT PRIMARY KEY,
     unit_price TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS paid_invoices (
+CREATE TABLE IF NOT EXISTS payments (
     vendor_key TEXT NOT NULL,
     invoice_number TEXT NOT NULL,
     revision TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     total TEXT NOT NULL,
-    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    status TEXT NOT NULL CHECK (status IN ('started', 'paid')),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (vendor_key, invoice_number)
 );
 """
@@ -79,6 +80,11 @@ class PaidInvoice:
     revision: str
     fingerprint: str
     total: Decimal
+    confirmed: bool
+
+
+class AlreadyPaidError(Exception):
+    """A payment for this vendor and invoice number already exists."""
 
 
 class Database:
@@ -122,26 +128,49 @@ class Database:
     def paid_with_number(self, invoice_number: str) -> list[PaidInvoice]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT vendor_key, invoice_number, revision, fingerprint, total "
-                "FROM paid_invoices WHERE invoice_number = ?",
+                "SELECT vendor_key, invoice_number, revision, fingerprint, total, status "
+                "FROM payments WHERE invoice_number = ?",
                 (invoice_number,),
             ).fetchall()
-        return [PaidInvoice(v, n, r, f, Decimal(t)) for v, n, r, f, t in rows]
+        return [PaidInvoice(v, n, r, f, Decimal(t), s == "paid") for v, n, r, f, t, s in rows]
 
-    def record_paid(self, invoice: Invoice) -> None:
-        """The primary key makes a second payment of the same bill an error."""
+    def start_payment(self, invoice: Invoice) -> None:
+        """Claim the invoice before any money moves.
+
+        The primary key lets only one claim succeed, so two runs at the same
+        moment can't both pay.
+        """
         if not (invoice.vendor and invoice.invoice_number and invoice.total is not None):
-            raise ValueError("Cannot record a payment without vendor, number and total")
+            raise ValueError("Cannot pay without a vendor, invoice number and total")
+        try:
+            with self._connect() as db:
+                db.execute(
+                    "INSERT INTO payments "
+                    "(vendor_key, invoice_number, revision, fingerprint, total, status) "
+                    "VALUES (?, ?, ?, ?, ?, 'started')",
+                    (
+                        match_key(invoice.vendor),
+                        invoice.invoice_number,
+                        invoice.revision or "",
+                        fingerprint(invoice),
+                        str(invoice.total),
+                    ),
+                )
+        except sqlite3.IntegrityError as error:
+            raise AlreadyPaidError(invoice.invoice_number) from error
+
+    def confirm_payment(self, invoice: Invoice) -> None:
+        self._finish_payment(
+            "UPDATE payments SET status = 'paid', updated_at = CURRENT_TIMESTAMP", invoice
+        )
+
+    def cancel_payment(self, invoice: Invoice) -> None:
+        """Release the claim. Only for a payment that definitely did not happen."""
+        self._finish_payment("DELETE FROM payments", invoice)
+
+    def _finish_payment(self, action: str, invoice: Invoice) -> None:
         with self._connect() as db:
             db.execute(
-                "INSERT INTO paid_invoices "
-                "(vendor_key, invoice_number, revision, fingerprint, total) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (
-                    match_key(invoice.vendor),
-                    invoice.invoice_number,
-                    invoice.revision or "",
-                    fingerprint(invoice),
-                    str(invoice.total),
-                ),
+                f"{action} WHERE vendor_key = ? AND invoice_number = ? AND status = 'started'",
+                (match_key(invoice.vendor or ""), invoice.invoice_number),
             )

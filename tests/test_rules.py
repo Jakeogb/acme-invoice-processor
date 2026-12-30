@@ -35,6 +35,11 @@ def check(database, *args, **kwargs):
     return validate(make(*args, **kwargs), database, as_of=AS_OF)
 
 
+def pay(database, invoice):
+    database.start_payment(invoice)
+    database.confirm_payment(invoice)
+
+
 def test_clean_invoice_has_no_findings(database):
     report = check(database)
     assert report.outcome == "pass"
@@ -174,19 +179,26 @@ def test_terms_tolerance_boundary(database, day, warns):
 
 
 def test_exact_copy_of_a_paid_invoice_is_a_duplicate(database):
-    database.record_paid(make())
+    pay(database, make())
     assert check(database).outcome == "duplicate"
 
 
 def test_revision_after_payment_is_held(database):
-    database.record_paid(make())
+    pay(database, make())
     report = check(database, [("WidgetA", 3, 250)], revision="R1")
     assert report.outcome == "hold"
     assert "changed_after_payment" in report.codes()
 
 
 def test_same_number_from_another_vendor_only_warns(database):
-    database.record_paid(make(vendor="Someone Else"))
+    pay(database, make(vendor="Someone Else"))
     report = check(database)
     assert report.outcome == "pass"
     assert report.codes() == {"number_used_by_other_vendor"}
+
+
+def test_unconfirmed_earlier_payment_is_held(database):
+    database.start_payment(make())
+    report = check(database)
+    assert report.outcome == "hold"
+    assert "payment_unconfirmed" in report.codes()

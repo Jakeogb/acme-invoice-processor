@@ -8,6 +8,7 @@ return a RawInvoice too, so AI output goes through the same checks.
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -121,3 +122,65 @@ class ValidationReport(BaseModel):
 
     def codes(self) -> set[str]:
         return {f.code for f in self.findings}
+
+
+# --- What the agents say ----------------------------------------------------
+
+
+class Review(BaseModel):
+    """The simulated VP's decision."""
+
+    decision: Literal["approve", "hold", "reject"]
+    summary: str
+    reasons: list[str]
+
+
+class Critique(BaseModel):
+    """A check of the reviewer's reasoning."""
+
+    agrees: bool
+    problems: list[str]
+
+
+class Misread(BaseModel):
+    field: str
+    document_says: str
+
+
+class SecondCheck(BaseModel):
+    """The stricter look at the original document for large invoices."""
+
+    safe_to_pay: bool
+    reasons: list[str]
+    misreads: list[Misread]
+
+
+# --- The result of a run ----------------------------------------------------
+
+
+class Decision(StrEnum):
+    APPROVE = "approve"
+    HOLD = "hold"
+    REJECT = "reject"
+    DUPLICATE = "duplicate"
+
+
+class Event(BaseModel):
+    """One step in the audit trail."""
+
+    stage: str
+    message: str
+
+
+class Result(BaseModel):
+    source_file: str
+    mode: str
+    decision: Decision
+    reasons: list[str]
+    paid: bool = False
+    invoice: Invoice | None = None
+    report: ValidationReport | None = None
+    review: Review | None = None
+    critique: Critique | None = None
+    second_check: SecondCheck | None = None
+    events: list[Event] = Field(default_factory=list)

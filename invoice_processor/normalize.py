@@ -38,7 +38,10 @@ def fix_digits(text: str) -> str:
 
 
 def parse_number(raw: str) -> Decimal | None:
-    text = re.sub(rf"[$€£\s]|{CURRENCY_CODES}", "", raw)
+    # Quantities and prices often carry wording: "x12", "qty 5", "$400.00 each".
+    text = re.sub(r"^\s*(?:x|qty:?|@)\s*(?=[\d$€£-])", "", raw, flags=re.IGNORECASE)
+    text = re.sub(r"(?<=\d)\s*(?:each|ea\.?|units?|pcs)\s*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(rf"[$€£\s]|{CURRENCY_CODES}", "", text)
     negative = False
     if text.startswith("(") and text.endswith(")"):  # accounting style
         negative, text = True, text[1:-1]

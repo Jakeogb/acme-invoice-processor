@@ -19,6 +19,8 @@ class Settings:
     # Fraud signs needed before suspicion affects the outcome.
     fraud_signal_limit: int = 2
     base_currency: str = "USD"
+    # If True, a person must sign off every invoice over the threshold.
+    human_signoff_over_threshold: bool = False
 
 
 DEFAULT_SETTINGS = Settings()
