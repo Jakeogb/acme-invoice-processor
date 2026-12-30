@@ -78,6 +78,10 @@ class Approvals:
                 return paid
         return None
 
+    def waiting(self) -> list[dict]:
+        """The latest check of each invoice that is still on hold."""
+        return latest_with(saved_results(self._log_dir), Decision.HOLD)
+
     def settle(self, run_id: str, decision: Decision) -> dict:
         """Approve and pay, or reject. Returns the updated record."""
         if decision not in (Decision.APPROVE, Decision.REJECT):
@@ -85,8 +89,7 @@ class Approvals:
         if not self.user.can_settle_holds:
             raise NotAllowedError("Only a VP or above can do this")
         with self._lock:
-            waiting = latest_with(saved_results(self._log_dir), Decision.HOLD)
-            record = next((r for r in waiting if r["run_id"] == run_id), None)
+            record = next((r for r in self.waiting() if r["run_id"] == run_id), None)
             if not record:
                 raise CannotSettleError("This invoice is no longer on hold")
             approved = decision == Decision.APPROVE

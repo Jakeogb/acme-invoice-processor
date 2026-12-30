@@ -105,7 +105,7 @@ def create_app(
     def result(run_id):
         for record in saved_results(log_dir):
             if record["run_id"] == run_id:
-                held = record["decision"] == Decision.HOLD
+                held = any(r["run_id"] == run_id for r in approvals.waiting())
                 return jsonify(
                     {
                         **record,

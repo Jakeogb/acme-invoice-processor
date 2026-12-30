@@ -202,6 +202,7 @@ function explain(event, record) {
       .replace(/\.;/g, ";")
       .replace(/^Found it /, "");
   }
+  if (event.stage === "approval") return message.replace(/ by .*/, "");
   if (event.stage !== "validation") return message;
   if (isRepeat(event)) return "Same vendor, number, items and total as a bill that was already paid.";
   if (event.verdict === "ok") return "Stock, prices, total and payment history all pass.";
@@ -399,7 +400,7 @@ function drawList(selected) {
         row(`#job/${j.id}`, "arrow", j.invoice || { vendor: j.source_file }, j.invoice ? numberOf(j.invoice) : "Waiting", { current: j.id === selected }))),
       ...groups.map(([name, mark, records]) => group(name, records.length, records.map((r) =>
         row(`#inbox/${r.run_id}`, mark, r, numberOf(r), { current: r.run_id === selected })),
-        Object.values(DECISIONS).find(([word]) => word === name)[2])),
+        name === "Paid" ? "Passed every check, or approved" : Object.values(DECISIONS).find(([word]) => word === name)[2])),
     ].filter(Boolean);
   });
 }
@@ -441,7 +442,7 @@ async function drawInbox(kind, id) {
   if (route()[0] === "inbox" && (route()[1] || shown) !== shown) return; // moved on while loading
   const onItems = record.report?.findings.filter((f) => ["hold", "reject"].includes(f.severity) && f.marks?.some((m) => m.startsWith("item"))) || [];
   fill("paper", [shown, record.decision], () => [sheet(record.invoice, {
-    marks: record.marks, callouts: [...new Set(onItems.map((f) => f.message))], decision: record.decision,
+    marks: record.marks, callouts: [...new Set(onItems.map((f) => f.message))], decision: record.settled_by ? "hold" : record.decision,
   })]);
   fill("outcome", [shown, record.decision, record.cannot_pay], () => outcomeOf(record));
 }

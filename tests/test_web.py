@@ -286,6 +286,8 @@ def test_a_held_invoice_added_again_is_waiting_once(client):
         process(client, **bill("invoice_1002.txt"))
     state = client.get("/api/state").json
     assert len(state["on_hold"]) == 1
+    settle = [client.get(f"/api/results/{r['run_id']}").json["can_settle"] for r in state["history"]]
+    assert settle == [True, False]
     assert [r["replaced"] for r in state["history"]] == [False, True]
 
 
