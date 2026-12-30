@@ -9,7 +9,7 @@ This is my solution to the [Galatiq case](docs/case-brief.md).
 ![An invoice on hold because its notes redirect the payment](docs/images/held-invoice.jpg)
 
 *This $11,250 test invoice passes every fixed rule. Grok held it because the notes
-redirect the payment and ask Acme not to call to verify.*
+redirect the payment and ask Acme not to call to verify. The Acme branding is made up.*
 
 ## What it means for Acme
 
@@ -60,7 +60,7 @@ The commands below use the Windows path. On macOS or Linux, use `.venv/bin/pytho
 
 | To do this | Run |
 |---|---|
-| Open the web page at http://127.0.0.1:8000 | `.venv\Scripts\python web.py` |
+| Open the app at http://127.0.0.1:8000 | `.venv\Scripts\python web.py` |
 | Process every sample | `.venv\Scripts\python main.py --invoice_path=data/invoices --offline` |
 | Run the tests | `.venv\Scripts\python -m pytest` |
 | Clear payments and repeat a run | add `--reset_payments` |
@@ -68,6 +68,11 @@ The commands below use the Windows path. On macOS or Linux, use `.venv/bin/pytho
 
 The database is created on first use. An invoice is only paid once, so running
 the same file again reports a duplicate.
+
+The app opens with a short picture tutorial. From there you can drop in an invoice,
+try a sample, or save files to the `inbox/` folder. **That folder stands in for
+Acme's invoice email:** new files are checked without a click, then moved to
+`inbox/checked/`.
 
 **To use real AI**, copy `.env.example` to `.env`, add an xAI key, and leave out
 `--offline`. An OpenAI key is optional and adds a backup. In my tests, invoices
@@ -152,8 +157,8 @@ The brief leaves these open. Limits are in
 
 ## Testing
 
-**212 automated tests** cover the rules, file formats, workflow, failover, command
-line and web page. They use stand-ins for the AI, so they are free and need no key.
+**222 automated tests** cover the rules, file formats, workflow, failover, command
+line, web app and inbox folder. They use stand-ins for the AI, so they are free and need no key.
 
 I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
 decision: every provided file plus repeats of the two test invoices. That is
@@ -166,7 +171,7 @@ encouraging, but it's a small sample that I also used during development.
   who approved it.
 - Payments don't reduce stock, so two invoices could bill for the same goods.
 - Vendors aren't checked against an approved list.
-- The web page runs on one computer and has no login.
+- The app runs on one computer and has no login. The inbox is a folder, not real email.
 - With real AI, invoice text goes to xAI, and to OpenAI if the backup is used.
   Acme would need to approve both.
 
@@ -182,7 +187,7 @@ to get the full workflow working first.
 3. **Add approved vendors and their bank details,** the strongest defense against
    redirected payments.
 4. **Let people resolve holds in the app,** with logins and an approval record.
-5. **Connect email and the bank** once the results earn it, starting with small
+5. **Connect the real inbox and the bank** once the results earn it, starting with small
    invoices.
 
 ## Code guide
@@ -194,4 +199,5 @@ to get the full workflow working first.
 | `validation.py` | Business rules |
 | `agents.py`, `live_agents.py` | Agent roles, tools, Grok, OpenAI and simulated AI |
 | `payment.py`, `database.py` | Pay once; stock, prices and payment records |
-| `run_log.py`, `cli.py`, `web.py` | Logs, command line and web page |
+| `desk.py` | The queue and the inbox folder |
+| `run_log.py`, `cli.py`, `web.py`, `static/` | Logs, command line and web app |
