@@ -25,6 +25,7 @@ const STAGES = {
   review: "Automatic review",
   critique: "Double-check",
   "second check": "Second check",
+  approval: "Approval",
   payment: "Payment",
 };
 const FILTERS = [["All"], ["Paid", "approve"], ["On hold", "hold"], ["Rejected", "reject"], ["Skipped", "duplicate"]];
@@ -35,7 +36,11 @@ let filter;
 const results = new Map(); // full results already fetched
 
 // A held invoice that was added again is only waiting once.
-const meaningOf = (r) => (r.replaced ? "Checked again later" : DECISIONS[r.decision][2]);
+const meaningOf = (r) => {
+  if (r.replaced) return "Checked again later";
+  if (r.settled_by) return r.decision === "approve" ? "Approved after a hold" : "Rejected after a hold";
+  return DECISIONS[r.decision][2];
+};
 
 // --- Building blocks ---
 
@@ -255,6 +260,28 @@ function skippedNote() {
   ];
 }
 
+function settleButtons(record) {
+  const button = (text, decision, blocked) => {
+    const node = el("button", { type: "button", text, disabled: Boolean(blocked) });
+    node.addEventListener("click", () => confirmSettle(record, decision));
+    return node;
+  };
+  return el("div", { class: "settle" },
+    button("Approve and pay", "approve", record.cannot_pay), button("Reject", "reject"),
+    record.cannot_pay && el("p", { text: record.cannot_pay }));
+}
+
+let settling;
+
+function confirmSettle(record, decision) {
+  const { invoice } = record;
+  settling = { id: record.run_id, decision };
+  const amount = invoice?.total && money(invoice.total, invoice.currency);
+  $("confirm-title").textContent = decision === "approve" ? `Pay ${amount} to ${invoice.vendor}?`.replace(".?", "?") : "Reject this invoice?";
+  $("confirm-yes").textContent = decision === "approve" ? "Approve and pay" : "Reject";
+  $("confirm").showModal();
+}
+
 function outcomeOf(record) {
   const [word, mark] = DECISIONS[record.decision];
   const amount = record.invoice && money(record.invoice.total, record.invoice.currency);
@@ -266,12 +293,13 @@ function outcomeOf(record) {
   return [backLink(),
     el("h1", {}, icon(mark, 34), word),
     el("p", { text: summary }),
-    el("h3", { text: "Why" }),
+    el("h3", { text: record.settled_by ? "Why it was on hold" : "Why" }),
     el("div", { class: "lines" }, ...record.reasons.map((text) => el("p", { text: tidy(text) }))),
     record.next_steps?.length > 0 && el("h3", { text: "What to do next" }),
     record.next_steps?.length > 0 && el("div", { class: "lines" }, ...record.next_steps.map((text) => el("p", { text: tidy(text) }))),
     originalLink(record),
     ...(record.decision === "duplicate" ? skippedNote() : []),
+    record.can_settle && settleButtons(record),
     el("h2", { text: "How it was checked" }),
     ...stepsFrom(record.events, record).map((step) => stepRow(step)),
     el("p", { class: "none" }, "File: ", record.original
@@ -412,10 +440,10 @@ async function drawInbox(kind, id) {
   const record = results.get(shown);
   if (route()[0] === "inbox" && (route()[1] || shown) !== shown) return; // moved on while loading
   const onItems = record.report?.findings.filter((f) => ["hold", "reject"].includes(f.severity) && f.marks?.some((m) => m.startsWith("item"))) || [];
-  fill("paper", shown, () => [sheet(record.invoice, {
+  fill("paper", [shown, record.decision], () => [sheet(record.invoice, {
     marks: record.marks, callouts: [...new Set(onItems.map((f) => f.message))], decision: record.decision,
   })]);
-  fill("outcome", shown, () => outcomeOf(record));
+  fill("outcome", [shown, record.decision, record.cannot_pay], () => outcomeOf(record));
 }
 
 function drawHistory() {
@@ -553,6 +581,20 @@ addEventListener("drop", (event) => {
 });
 
 $("search").addEventListener("input", drawHistory);
+
+$("confirm-no").addEventListener("click", () => $("confirm").close());
+$("confirm-yes").addEventListener("click", () => act(async () => {
+  $("confirm").close();
+  const { id, decision } = settling;
+  try {
+    await post(`/api/results/${id}/${decision}`);
+  } finally {
+    results.delete(id);
+    await update();
+  }
+  location.hash = `#inbox/${id}`;
+  setTimeout(toTop);
+}));
 
 // A link starts a screen fresh: from the top, and showing what it promises. The
 // browser's Back button keeps the search and place someone had.

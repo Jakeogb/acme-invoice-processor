@@ -21,6 +21,26 @@ from .workflow import InvoiceWorkflow
 _AUDIT_LOCK = threading.Lock()  # several invoices share the audit file
 
 
+def write_audit(folder: Path, run_id: str, source_file: str, event: Event) -> None:
+    line = {
+        "at": event.at.isoformat(timespec="milliseconds"),
+        "run_id": run_id,
+        "file": source_file,
+        "stage": event.stage,
+        "model": event.model,
+        "message": event.message,
+    }
+    with _AUDIT_LOCK, open(folder / "audit.jsonl", "a", encoding="utf-8") as file:
+        file.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+def _save(path: Path, record: dict) -> None:
+    # Renamed into place, so nobody reads a half-written result.
+    unfinished = path.with_suffix(".tmp")
+    unfinished.write_text(json.dumps(record, indent=2, ensure_ascii=False), "utf-8")
+    unfinished.replace(path)
+
+
 class RunLog:
     """Records one invoice. Opened before processing, so a log that can't be
     written stops the run before any money moves."""
@@ -34,23 +54,11 @@ class RunLog:
         self.write(Event(stage="start", message=f"Processing {source_file}"))
 
     def write(self, event: Event) -> None:
-        line = {
-            "at": event.at.isoformat(timespec="milliseconds"),
-            "run_id": self.run_id,
-            "file": self._source_file,
-            "stage": event.stage,
-            "model": event.model,
-            "message": event.message,
-        }
-        with _AUDIT_LOCK, open(self._folder / "audit.jsonl", "a", encoding="utf-8") as file:
-            file.write(json.dumps(line, ensure_ascii=False) + "\n")
+        write_audit(self._folder, self.run_id, self._source_file, event)
 
     def save_result(self, result: Result) -> Path:
         path = self._folder / "results" / f"{self.run_id}_{Path(self._source_file).stem}.json"
-        # Renamed into place, so nobody reads a half-written result.
-        unfinished = path.with_suffix(".tmp")
-        unfinished.write_text(json.dumps(as_record(result), indent=2, ensure_ascii=False), "utf-8")
-        unfinished.replace(path)
+        _save(path, as_record(result))
         return path
 
 
@@ -104,6 +112,16 @@ def saved_results(folder: str | Path) -> list[dict]:
             continue  # not one of ours, or cut short
         records.append({**record, "run_id": path.name.split("_")[0]})
     return sorted(records, key=lambda r: r["finished_at"], reverse=True)
+
+
+def update_result(folder: str | Path, run_id: str, changes: dict) -> dict:
+    """Change one saved result, such as when a person settles a hold."""
+    for path in (Path(folder) / "results").glob("*.json"):
+        if path.name.split("_")[0] == run_id:
+            record = json.loads(path.read_text("utf-8")) | changes
+            _save(path, record)
+            return record
+    raise FileNotFoundError(f"No saved result for {run_id}")
 
 
 def latest_with(records: list[dict], decision: Decision) -> list[dict]:

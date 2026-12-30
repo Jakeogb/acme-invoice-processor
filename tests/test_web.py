@@ -9,6 +9,7 @@ import pytest
 
 from invoice_processor import desk as desk_module
 from invoice_processor import web
+from invoice_processor.approvals import User
 from invoice_processor.config import DEFAULT_SETTINGS
 
 from .conftest import AS_OF, INVOICES
@@ -303,3 +304,26 @@ def test_markup_in_an_invoice_is_never_served_as_a_page(client):
     form = {"file": (io.BytesIO(b"<invoice><script>1</script></invoice>"), "x.xml")}
     _, job = process(client, **form)
     assert client.get(f"/api/originals/{job['run_id']}").mimetype == "text/plain"
+
+
+def test_a_hold_can_be_approved_from_the_page(client):
+    _, job = process(client, **bill("invoice_1002.txt"))
+    assert result_of(client, job)["can_settle"]
+    url = f"/api/results/{job['run_id']}/approve"
+    assert client.post(url).status_code == 403  # not from the page
+    assert client.post(url, headers=PAGE).status_code == 200
+    assert client.post(url, headers=PAGE).status_code == 409
+    state = client.get("/api/state").json
+    assert (state["on_hold"], state["total_paid"]) == ([], "15000.00")
+    assert state["paid"][0]["settled_by"] == "Acme VP (VP)"
+
+
+def test_below_vp_there_are_no_buttons_and_no_way_around(tmp_path):
+    clerk = User("Sam", "Clerk")
+    app = web.create_app(tmp_path / "t.db", tmp_path / "logs", AS_OF, signed_in_user=clerk)
+    client = app.test_client()
+    _, job = process(client, **bill("invoice_1002.txt"))
+    assert not result_of(client, job)["can_settle"]
+    url = f"/api/results/{job['run_id']}/approve"
+    assert client.post(url, headers=PAGE).status_code == 403
+    assert client.get("/api/state").json["total_paid"] == "0"

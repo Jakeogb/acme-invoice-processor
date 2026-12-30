@@ -2,6 +2,7 @@
 
 For one person on their own computer: it has no login, so it only listens on
 this machine and refuses requests that other websites try to send to it.
+Whoever uses it is treated as a VP; see approvals.py.
 """
 
 import argparse
@@ -16,6 +17,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from .agents import Agents
+from .approvals import DEMO_USER, Approvals, CannotSettleError, NotAllowedError, User
 from .config import DEFAULT_SETTINGS
 from .database import Database
 from .desk import InvoiceDesk
@@ -33,6 +35,7 @@ def create_app(
     as_of: date | None = None,
     agents: Agents | None = None,
     inbox: str | Path | None = None,
+    signed_in_user: User = DEMO_USER,
 ) -> Flask:
     """Without agents, the AI is simulated. The logs say which was used.
 
@@ -43,6 +46,7 @@ def create_app(
     database = Database(db)
     database.initialize()
     desk = app.extensions["desk"] = InvoiceDesk(database, log_dir, as_of, agents, inbox)
+    approvals = Approvals(database, log_dir, signed_in_user)
 
     @app.before_request
     def only_from_this_page():
@@ -101,8 +105,26 @@ def create_app(
     def result(run_id):
         for record in saved_results(log_dir):
             if record["run_id"] == run_id:
-                return jsonify({**record, "original": bool(original_file(log_dir, run_id))})
+                held = record["decision"] == Decision.HOLD
+                return jsonify(
+                    {
+                        **record,
+                        "original": bool(original_file(log_dir, run_id)),
+                        "can_settle": held and approvals.user.can_settle_holds,
+                        "cannot_pay": approvals.cannot_pay(record) if held else None,
+                    }
+                )
         abort(404, "That result is no longer here.")
+
+    @app.post("/api/results/<run_id>/<any(approve, reject):decision>")
+    def settle(run_id, decision):
+        try:
+            approvals.settle(run_id, Decision(decision))
+        except NotAllowedError as error:
+            abort(403, str(error))
+        except CannotSettleError as error:
+            abort(409, str(error))
+        return jsonify(done=True)
 
     @app.get("/api/originals/<run_id>")
     def original(run_id):
@@ -133,7 +155,8 @@ def _summary(record: dict) -> dict:
     invoice = record["invoice"] or {}
     fields = ("run_id", "finished_at", "source_file", "decision", "paid", "mode", "reasons", "replaced")
     about = ("invoice_number", "revision", "vendor", "total", "currency")
-    return {f: record[f] for f in fields} | {f: invoice.get(f) for f in about}
+    summary = {f: record[f] for f in fields} | {f: invoice.get(f) for f in about}
+    return summary | {"settled_by": record.get("settled_by")}
 
 
 def main(arguments: list[str] | None = None) -> int:

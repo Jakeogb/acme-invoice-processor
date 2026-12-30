@@ -114,6 +114,8 @@ tr.marked td { background: var(--tint); border-top: 2px solid var(--red); border
 #outcome h2 { margin: 24px 0 10px; }
 #outcome h3 { margin: 20px 0 5px; }
 .lines + p { margin-top: 6px; }
+.settle { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.settle p { width: 100%; }
 .lines p { padding: 8px 0; border-top: 1px solid var(--line); }
 progress { width: 100%; height: 8px; margin: 14px 0 4px; display: block; appearance: none; border: 0; background: var(--tint); }
 progress::-webkit-progress-bar { background: var(--tint); }
