@@ -130,7 +130,8 @@ def test_offline_large_invoices(database):
         [("Summit Manufacturing Co.", Decimal("12250.00"))],
     )
     suspicious, bank = run(database, OfflineAgents(), EXTRA / "invoice_2002.txt")
-    assert (suspicious.report.outcome, suspicious.decision, bank.paid) == ("pass", "hold", [])
+    assert (suspicious.report.outcome, suspicious.decision, bank.paid) == ("hold", "hold", [])
+    assert not suspicious.second_check.safe_to_pay
 
 
 # --- The agents can only make the outcome stricter ---

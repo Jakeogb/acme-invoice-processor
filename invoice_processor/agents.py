@@ -198,7 +198,11 @@ class OfflineAgents:
         problems = "; ".join(f.message for f in blocking)
         return Review(
             decision="reject" if outcome == "reject" else "hold",
-            summary=f"Do not pay yet. {problems}." + (f" Next: {steps[0]}." if steps else ""),
+            summary=(
+                f"Do not pay. {problems}."
+                if outcome == "reject"
+                else f"Do not pay yet. {problems}." + (f" Next: {steps[0]}." if steps else "")
+            ),
             reasons=[f.message for f in blocking],
         )
 

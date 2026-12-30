@@ -148,6 +148,23 @@ def test_fraud_needs_combined_evidence(database, text, quantity, outcome):
     assert check(database, [("WidgetA", quantity, 250)], text=text).outcome == outcome
 
 
+@pytest.mark.parametrize(
+    "text, held",
+    [
+        ("Our remittance details have\nchanged since your last order", True),
+        ("Please pay into our new bank account", True),
+        ("Please do not call our\noffice to verify", True),
+        ("Don't confirm by phone", True),
+        ("Do not call before 9am. Payment details: ACH, account ending 4421", False),
+        ("Please confirm receipt. Terms have changed to Net 45", False),
+    ],
+)
+def test_payment_scam_wording_is_held_at_any_size(database, text, held):
+    report = check(database, [("WidgetA", 1, 250)], text=text, notes=text)
+    assert report.outcome == ("hold" if held else "pass")
+    assert ("payment_scam" in report.codes()) == held
+
+
 def test_bad_due_date_is_not_counted_as_both_a_sign_and_a_failed_check(database):
     report = check(database, text="Urgent", due_date=None, due_date_raw="yesterday")
     assert report.outcome == "hold"

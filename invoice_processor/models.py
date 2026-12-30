@@ -197,8 +197,13 @@ class Result(BaseModel):
             return []
         if not self.report:
             return ["Open the original document, because it could not be read"]
+        if self.decision == Decision.REJECT:
+            return [
+                "Do not pay. Ask the vendor for a corrected invoice, "
+                "using contact details already on file"
+            ]
         steps = list(dict.fromkeys(f.next_step for f in self._blocking() if f.next_step))
-        if steps or self.decision == Decision.REJECT:
+        if steps:
             return steps
         last = self.events[-1] if self.events else None
         if last and last.stage == "payment":

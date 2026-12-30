@@ -245,6 +245,7 @@ class InvoiceWorkflow:
         check = check.model_copy(update={"misreads": real})
         verdict = "safe to pay" if check.safe_to_pay else "not safe to pay"
         details = "; ".join(check.reasons)
+        stopped = "reject" if state["report"].outcome == Outcome.REJECT else "hold"
         update = {
             "second_check": check,
             **_said(
@@ -252,7 +253,7 @@ class InvoiceWorkflow:
                 "second check",
                 f"Looked up: {', '.join(tools.calls)}",
                 f"Found it {verdict}: {details}",
-                verdict="ok" if check.safe_to_pay else "hold",
+                verdict="ok" if check.safe_to_pay else stopped,
             ),
         }
         if check.misreads:

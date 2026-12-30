@@ -23,6 +23,19 @@ _RISKY_PAYMENT = re.compile(
     r"|\bnew bank (?:account|details)\b",
     re.IGNORECASE,
 )
+# The usual payment scam: "pay a different account, and don't call us about it".
+# Either half is enough to hold an invoice of any size.
+_REDIRECT = re.compile(
+    r"\b(?:bank(?:ing)?|remittance|payment|account) (?:details|information|instructions)"
+    r" (?:have|has) (?:been )?(?:changed|updated)\b"
+    r"|\b(?:updated|changed|new) (?:bank(?:ing)?|remittance|payment)"
+    r" (?:details|account|information|instructions)\b",
+    re.IGNORECASE,
+)
+_NO_CHECKING = re.compile(
+    r"\b(?:do not|don't) (?:(?:call|contact|phone|email)\b[^.]{0,60}?\b)?(?:verify|confirm)\b",
+    re.IGNORECASE,
+)
 # Domain endings that are cheap and often abused. A hint, never proof.
 _LOW_TRUST_DOMAINS = (".biz", ".xyz", ".top", ".click", ".icu")
 
@@ -44,6 +57,7 @@ def validate(
     ]
     # Order matters: suspicion counts for more when real checks failed too.
     findings += _check_fraud(invoice, findings, settings)
+    findings += _check_payment_scam(invoice)
     findings += _check_dates(invoice, as_of, settings)
     findings += _note_size(invoice, settings)
 
@@ -302,6 +316,12 @@ def _check_currency(invoice: Invoice, settings: Settings) -> list[Finding]:
     return []
 
 
+def _compared(new: Decimal | None, paid: Decimal) -> str:
+    if new is None or new == paid:
+        return "different"
+    return f"{_money(abs(new - paid))} {'more' if new > paid else 'less'}"
+
+
 def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
     """Pay each vendor's invoice number once."""
     if not invoice.invoice_number:
@@ -341,7 +361,7 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
                     severity=HOLD,
                     message=(
                         f"{invoice.invoice_number} was already paid at {_money(paid.total)}; "
-                        "this version is different"
+                        f"this version is {_compared(invoice.total, paid.total)}"
                     ),
                     next_step="Decide whether any difference is owed",
                     marks=["invoice_number", "total"],
@@ -388,6 +408,22 @@ def _check_fraud(
             message=f"Several warning signs: {summary}",
             next_step="Confirm with the vendor using contact details already on file",
             marks=list(dict.fromkeys(marks)),
+        )
+    ]
+
+
+def _check_payment_scam(invoice: Invoice) -> list[Finding]:
+    text, notes = (" ".join((t or "").split()) for t in (invoice.source_text, invoice.notes))
+    found = [match[0] for p in (_REDIRECT, _NO_CHECKING) if (match := p.search(text))]
+    if not found:
+        return []
+    return [
+        Finding(
+            code="payment_scam",
+            severity=HOLD,
+            message="Possible payment scam: " + " and ".join(f'"{words}"' for words in found),
+            next_step="Confirm with the vendor using contact details already on file",
+            marks=["notes"] if any(words in notes for words in found) else [],
         )
     ]
 
