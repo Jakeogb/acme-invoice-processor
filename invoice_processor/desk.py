@@ -127,17 +127,18 @@ class InvoiceDesk:
                     return
                 self._waiting.remove(job)
                 self._current.append(job)
+            outcome = "failed"
             try:
                 self._process(job)
-                job.status = "done"
+                outcome = "done"
             except Exception:
                 log.exception("Could not process %s", job.path.name)
-                job.status = "failed"
             finally:
                 try:
                     self._tidy(job)
                 except OSError:
                     log.warning("Could not move or delete %s", job.path)
+                job.status = outcome  # last, so "done" means tidied up too
                 with self._lock:
                     self._finished.append(job)
                     self._current.remove(job)
