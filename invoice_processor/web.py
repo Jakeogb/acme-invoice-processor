@@ -123,7 +123,9 @@ def _summary(record: dict) -> dict:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="web.py", description="Open Acme Invoice Processor on this computer.")
+    parser = argparse.ArgumentParser(
+        prog="web.py", description="Open Acme Invoice Processor on this computer."
+    )
     parser.add_argument("--port", type=int, default=8000, help="(default: %(default)s)")
     parser.add_argument("--db", default="inventory.db", help="database file (%(default)s)")
     parser.add_argument("--log_dir", default="logs", help="where to save logs (%(default)s)")
