@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, request, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
@@ -22,7 +22,7 @@ from .desk import InvoiceDesk
 from .live_agents import MissingKeyError, create_agents
 from .models import Decision
 from .readers import SUPPORTED_TYPES
-from .run_log import latest_with, saved_results
+from .run_log import latest_with, original_file, saved_results
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -81,9 +81,15 @@ def create_app(
     @app.get("/api/state")
     def state():
         records = saved_results(log_dir)
+        on_hold = latest_with(records, Decision.HOLD)
+        waiting = {r["run_id"] for r in on_hold}
+        for record in records:
+            # Held, then added again: only the latest check is still waiting.
+            held = record["decision"] == Decision.HOLD
+            record["replaced"] = held and record["run_id"] not in waiting
         return jsonify(
             second_check_over=str(DEFAULT_SETTINGS.scrutiny_threshold),
-            on_hold=[_summary(r) for r in latest_with(records, Decision.HOLD)],
+            on_hold=[_summary(r) for r in on_hold],
             paid=[_summary(r) for r in records if r["paid"]],
             rejected=[_summary(r) for r in latest_with(records, Decision.REJECT)],
             skipped=[_summary(r) for r in latest_with(records, Decision.DUPLICATE)],
@@ -95,8 +101,17 @@ def create_app(
     def result(run_id):
         for record in saved_results(log_dir):
             if record["run_id"] == run_id:
-                return jsonify(record)
+                return jsonify({**record, "original": bool(original_file(log_dir, run_id))})
         abort(404, "That result is no longer here.")
+
+    @app.get("/api/originals/<run_id>")
+    def original(run_id):
+        path = original_file(log_dir, run_id)
+        if not path:
+            abort(404, "The original file is no longer here.")
+        # Always plain text or a PDF, so nothing in an invoice can run as a page.
+        kind = "application/pdf" if path.suffix == ".pdf" else "text/plain"
+        return send_file(path.resolve(), mimetype=kind)
 
     @app.post("/api/process")
     def process():
@@ -116,7 +131,7 @@ def create_app(
 
 def _summary(record: dict) -> dict:
     invoice = record["invoice"] or {}
-    fields = ("run_id", "finished_at", "source_file", "decision", "paid", "mode", "reasons")
+    fields = ("run_id", "finished_at", "source_file", "decision", "paid", "mode", "reasons", "replaced")
     about = ("invoice_number", "revision", "vendor", "total", "currency")
     return {f: record[f] for f in fields} | {f: invoice.get(f) for f in about}
 

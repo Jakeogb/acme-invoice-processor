@@ -28,7 +28,7 @@ const header = (here) => [
   line("M0 48H600", "rule"),
 ];
 
-// The inbox: a list, the invoice, and what the checks found.
+// The invoices screen: a list, the invoice, and what the checks found.
 const inbox = [
   line("M150 48V375M432 48V375", "rule"),
   box(12, 62, 60, 8, "bar dark"), ...rows(4, 12, 88, 126, 26),
@@ -52,7 +52,7 @@ const TOUR = [
     ],
   },
   {
-    title: "It gets checked for you",
+    title: "It gets checked, and paid if all is right",
     about: "An arrow points at the list of finished checks, to the right of the invoice.",
     draw: () => [
       ...header(1), ...inbox, ...rows(4, 182, 156, 218, 30), box(320, 300, 80, 11, "bar dark"),
@@ -62,7 +62,7 @@ const TOUR = [
     ],
   },
   {
-    title: "If it stops, red shows you why",
+    title: "If not, it goes on hold and red shows why",
     about: "An arrow points at the line marked in red on an invoice that is on hold.",
     draw: () => [
       ...header(1), ...inbox, box(178, 180, 226, 28, "target"),
@@ -73,6 +73,19 @@ const TOUR = [
     ],
   },
   {
+    title: "Then approve it or reject it",
+    about: "An arrow points at two buttons beside an invoice that is on hold.",
+    draw: () => [
+      ...header(1), ...inbox, ...rows(4, 182, 160, 218, 30), box(320, 300, 80, 11, "bar dark"),
+      mark("hold", 442, 60, 22), box(470, 64, 70, 13, "bar dark"),
+      ...[0, 1, 2].flatMap((i) => [box(446, 100 + i * 34, 134, 6), box(446, 111 + i * 34, 96, 6)]),
+      box(438, 216, 154, 90, "target"),
+      box(448, 226, 134, 30, "outline"), mark("check", 456, 233, 16), box(480, 238, 80, 7, "bar dark"),
+      box(448, 266, 134, 30, "outline"), mark("cross", 456, 273, 16), box(480, 278, 50, 7, "bar dark"),
+      arrow(434, 261),
+    ],
+  },
+  {
     title: "Find every invoice in History",
     about: "An arrow points up at the History tab, above a table of past invoices.",
     draw: () => [
@@ -80,7 +93,7 @@ const TOUR = [
       box(24, 66, 90, 14, "bar dark"),
       ...[24, 66, 108].map((x) => box(x, 98, 36, 18, "outline")), box(446, 98, 130, 18, "outline"),
       ...Array.from({ length: 8 }, (_, i) => [
-        box(24, 142 + i * 28, 90, 7), box(330, 142 + i * 28, 50, 7), mark("check", 416, 138 + i * 28, 13),
+        box(24, 142 + i * 28, 90, 7), box(330, 142 + i * 28, 50, 7), mark(["check", "hold", "check", "cross", "check", "skip", "hold", "check"][i], 416, 138 + i * 28, 13),
         box(436, 142 + i * 28, 40, 7), box(536, 142 + i * 28, 40, 7), line(`M24 ${158 + i * 28}H576`, "rule"),
       ]).flat(),
       arrow(235, 44, -90),
@@ -101,7 +114,15 @@ function showTour(at) {
   $("tour-next").focus();
 }
 
-$("help").addEventListener("click", () => showTour(0));
+// Help says what the results mean, and can start the tour again.
+$("guide-results").append(...Object.values(DECISIONS).map(([word, symbol, meaning]) =>
+  el("div", { class: "row" }, icon(symbol), el("div", { class: "who" }, el("b", { text: word }), el("span", { text: meaning })))));
+$("help").addEventListener("click", () => $("guide").showModal());
+$("guide-close").addEventListener("click", () => $("guide").close());
+$("guide-tour").addEventListener("click", () => {
+  $("guide").close();
+  showTour(0);
+});
 $("tour-back").addEventListener("click", () => showTour(page - 1));
 $("tour-next").addEventListener("click", () => {
   if (page < TOUR.length - 1) showTour(page + 1);
@@ -109,7 +130,7 @@ $("tour-next").addEventListener("click", () => {
 });
 $("tour-close").addEventListener("click", () => $("tour").close());
 
-// Asked once. After that, Help opens the tour.
+// Asked once. After that, the tour is under Help.
 $("tour-no").addEventListener("click", () => $("welcome").close());
 $("tour-yes").addEventListener("click", () => {
   $("welcome").close();

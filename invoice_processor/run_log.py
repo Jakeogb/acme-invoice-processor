@@ -2,9 +2,11 @@
 
 logs/audit.jsonl       one line per step, added as it happens
 logs/results/*.json    the full outcome of each invoice
+logs/originals/*       a copy of each file as it arrived
 """
 
 import json
+import shutil
 import threading
 import uuid
 from collections.abc import Callable
@@ -73,11 +75,22 @@ def process_and_log(
             on_event(event)
 
     try:
+        originals = Path(folder) / "originals"
+        originals.mkdir(exist_ok=True)
+        shutil.copyfile(file, originals / f"{log.run_id}{file.suffix.lower()}")
         result = workflow.process(file, on_event=report)
     except Exception as error:
         log.write(Event(stage="error", message=repr(error)))
         raise
     return result, log.save_result(result)
+
+
+def original_file(folder: str | Path, run_id: str) -> Path | None:
+    """The copy kept for this run, if there is one."""
+    for path in (Path(folder) / "originals").glob("*"):
+        if path.stem == run_id:
+            return path
+    return None
 
 
 def saved_results(folder: str | Path) -> list[dict]:

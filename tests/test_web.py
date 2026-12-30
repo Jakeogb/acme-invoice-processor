@@ -278,3 +278,28 @@ def test_the_app_does_not_start_without_a_key_unless_asked_to_simulate(monkeypat
         monkeypatch.delenv(name, raising=False)
     assert web.main([]) == 2
     assert "--offline" in capsys.readouterr().err
+
+
+def test_a_held_invoice_added_again_is_waiting_once(client):
+    for _ in range(2):
+        process(client, **bill("invoice_1002.txt"))
+    state = client.get("/api/state").json
+    assert len(state["on_hold"]) == 1
+    assert [r["replaced"] for r in state["history"]] == [False, True]
+
+
+@pytest.mark.parametrize(
+    "name, kind", [("invoice_1002.txt", "text/plain"), ("invoice_1011.pdf", "application/pdf")]
+)
+def test_the_original_file_can_be_opened(client, name, kind):
+    _, job = process(client, **bill(name))
+    assert result_of(client, job)["original"]
+    reply = client.get(f"/api/originals/{job['run_id']}")
+    assert (reply.mimetype, reply.data) == (kind, (INVOICES / name).read_bytes())
+    assert client.get("/api/originals/..%2F..%2F.env").status_code == 404
+
+
+def test_markup_in_an_invoice_is_never_served_as_a_page(client):
+    form = {"file": (io.BytesIO(b"<invoice><script>1</script></invoice>"), "x.xml")}
+    _, job = process(client, **form)
+    assert client.get(f"/api/originals/{job['run_id']}").mimetype == "text/plain"

@@ -14,7 +14,7 @@
     <a href="#add" class="logo"><img src="/static/logo.svg" alt="Acme" height="70"></a>
     <nav aria-label="Main">
       <a href="#add">Add invoice</a>
-      <a href="#inbox">Inbox</a>
+      <a href="#inbox">Invoices</a>
       <a href="#history">History</a>
     </nav>
     <div class="app-name"><b>Acme Invoice Processor</b><span id="status" role="status"></span></div>
@@ -37,7 +37,7 @@
       <p id="inbox-note"></p>
       <div class="two">
         <section>
-          <div class="title"><h2 id="needs-title">Needs you</h2><a href="#inbox">See all</a></div>
+          <div class="title"><h2 id="needs-title">On hold</h2><a href="#inbox">See all</a></div>
           <div id="needs"></div>
         </section>
         <section>
@@ -58,7 +58,7 @@
       <div class="filters">
         <div id="filters" role="group" aria-label="Show"></div>
         <p>Total paid <strong id="total-paid"></strong></p>
-        <input id="search" type="search" placeholder="Search vendor or invoice" aria-label="Search vendor or invoice">
+        <input id="search" type="search" placeholder="Vendor, invoice or amount" aria-label="Search by vendor, invoice or amount">
       </div>
       <div id="records"></div>
     </section>
@@ -70,6 +70,15 @@
     <div class="foot">
       <button type="button" id="tour-no" class="quiet">No thanks</button>
       <button type="button" id="tour-yes">Show me</button>
+    </div>
+  </dialog>
+
+  <dialog id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title">What each result means</h2>
+    <div id="guide-results"></div>
+    <div class="foot">
+      <button type="button" id="guide-tour" class="quiet">Take the tour</button>
+      <button type="button" id="guide-close">Close</button>
     </div>
   </dialog>
 

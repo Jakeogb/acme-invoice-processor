@@ -8,7 +8,7 @@ const all = (selector) => [...document.querySelectorAll(selector)];
 const DECISIONS = {
   approve: ["Paid", "check", "Passed every check"],
   hold: ["On hold", "hold", "Not paid, a person needs to decide"],
-  reject: ["Rejected", "cross", "Not paid, too many problems"],
+  reject: ["Rejected", "cross", "Not paid, and this is final"],
   duplicate: ["Skipped", "skip", "Already paid, nothing to do"],
 };
 const ICONS = {
@@ -22,8 +22,8 @@ const ICONS = {
 const STAGES = {
   intake: "Reader",
   validation: "Rules",
-  review: "VP review",
-  critique: "Critic",
+  review: "Automatic review",
+  critique: "Double-check",
   "second check": "Second check",
   payment: "Payment",
 };
@@ -33,6 +33,9 @@ let state = null; // saved results
 let activity = { jobs: [], version: null };
 let filter;
 const results = new Map(); // full results already fetched
+
+// A held invoice that was added again is only waiting once.
+const meaningOf = (r) => (r.replaced ? "Checked again later" : DECISIONS[r.decision][2]);
 
 // --- Building blocks ---
 
@@ -91,7 +94,11 @@ const PLAIN = [
 // House style: no long dashes, and a full sentence.
 function tidy(text) {
   for (const [pattern, words] of PLAIN) text = text.replace(pattern, words);
-  const plain = text.replace(/\s*[—–]\s*/g, ", ").replace(/…/g, "").trim();
+  const plain = text
+    .replace(/\s*[—–]\s*/g, ", ")
+    .replace(/…/g, "")
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, longDate)
+    .trim();
   return plain && plain[0].toUpperCase() + plain.slice(1);
 }
 
@@ -172,23 +179,25 @@ function sheet(invoice, { marks = [], callouts = [], decision = "hold" } = {}) {
 
 const isRepeat = (event) => event.stage === "validation" && event.message.startsWith("Rules say duplicate");
 
-function wording(event, record) {
+const wording = (event, record) => tidy(explain(event, record));
+
+function explain(event, record) {
   const message = event.message;
-  if (event.stage === "review") return tidy(message.replace(/^VP agent says \w+: /, ""));
-  if (event.stage === "critique") return tidy(message.replace("Critic agrees", "Agrees with the VP review").replace("Critic disagrees: ", ""));
+  if (event.stage === "review") return message.replace(/^VP agent says \w+: /, "");
+  if (event.stage === "critique") return message.replace("Critic agrees", "Agrees with the automatic review").replace("Critic disagrees: ", "");
   if (event.stage === "payment" && record?.paid) {
     return `Sent ${money(record.invoice.total, record.invoice.currency)}. A repeat of this invoice will be skipped.`;
   }
   if (event.stage === "second check") {
-    return tidy(message
+    return message
       .replace(/lookup_item\((.*?)\)/g, "stock of $1")
       .replace(/payment_history\((.*?)\)/g, "payments for $1")
       .replace(/lookup_item/g, "Stock lookup")
       .replace(/payment_history/g, "Payment history")
       .replace(/\.;/g, ";")
-      .replace(/^Found it /, ""));
+      .replace(/^Found it /, "");
   }
-  if (event.stage !== "validation") return tidy(message);
+  if (event.stage !== "validation") return message;
   if (isRepeat(event)) return "Same vendor, number, items and total as a bill that was already paid.";
   if (event.verdict === "ok") return "Stock, prices, total and payment history all pass.";
   const blocking = record?.report?.findings.filter((f) => ["hold", "reject"].includes(f.severity)) || [];
@@ -209,9 +218,10 @@ function stepsFrom(events, record) {
     // Results saved by earlier versions only say the verdict in words.
     step.verdict = (isRepeat(event) && "skip") || event.verdict || event.message.match(/ says? (hold|reject)\b/)?.[1] || step.verdict || "ok";
   }
-  const noticed = record?.report?.findings.filter((f) => f.severity === "warn" && f.code !== "duplicate") || [];
+  const repeat = record?.decision === "duplicate";
+  const noticed = record?.report?.findings.filter((f) => f.severity === "warn" && !repeat) || [];
   const rules = steps.findLast((s) => s.stage === "validation");
-  if (rules && noticed.length) rules.lines.push(`Also noticed: ${noticed.map((f) => f.message).join(". ")}.`);
+  if (rules && noticed.length) rules.lines.push(tidy(`Also noticed: ${noticed.map((f) => f.message).join(". ")}.`));
   return steps;
 }
 
@@ -225,14 +235,19 @@ function stepRow(step, mode = "done") {
 
 const backLink = () => el("a", { href: "#inbox", class: "link back", text: "Back to the list" });
 
-// Why a repeat is skipped and not held, with a link to the payment it repeats.
-function skippedNote(record) {
+// For a repeat or a changed version: the payment that was already made.
+function originalLink(record) {
+  if (!record.report?.findings.some((f) => ["duplicate", "changed_after_payment"].includes(f.code))) return null;
   const { vendor, invoice_number: number } = record.invoice;
-  const original = state.paid.find((r) => r.vendor === vendor && r.invoice_number === number);
+  const original = state.paid.find((r) => r.vendor === vendor && r.invoice_number === number && r.run_id !== record.run_id);
+  return original && el("p", {}, el("a", { class: "link", href: `#inbox/${original.run_id}`, text: "See the original payment" }));
+}
+
+// Why a repeat is skipped and not held.
+function skippedNote() {
   return [
     el("h3", { text: "What to do next" }),
     el("div", { class: "lines" }, el("p", { text: "Nothing. The vendor already has the money." })),
-    original && el("p", {}, el("a", { class: "link", href: `#inbox/${original.run_id}`, text: "See the original payment" })),
     el("h3", { text: "Why it is not on hold" }),
     el("div", { class: "lines" },
       el("p", { text: "On hold means the invoice is not paid and a person needs to decide. This one is an exact repeat, so there is nothing to decide." }),
@@ -246,6 +261,7 @@ function outcomeOf(record) {
   const summary = {
     approve: `${amount} was sent to ${record.invoice?.vendor}`.replace(/\.?$/, "."),
     duplicate: "This bill was already paid, so nothing was sent.",
+    reject: "Nothing has been paid, and this decision is final.",
   }[record.decision] || "Nothing has been paid.";
   return [backLink(),
     el("h1", {}, icon(mark, 34), word),
@@ -254,10 +270,13 @@ function outcomeOf(record) {
     el("div", { class: "lines" }, ...record.reasons.map((text) => el("p", { text: tidy(text) }))),
     record.next_steps?.length > 0 && el("h3", { text: "What to do next" }),
     record.next_steps?.length > 0 && el("div", { class: "lines" }, ...record.next_steps.map((text) => el("p", { text: tidy(text) }))),
-    ...(record.decision === "duplicate" ? skippedNote(record) : []),
+    originalLink(record),
+    ...(record.decision === "duplicate" ? skippedNote() : []),
     el("h2", { text: "How it was checked" }),
     ...stepsFrom(record.events, record).map((step) => stepRow(step)),
-    el("p", { class: "none", text: `File: ${record.source_file}` })].filter(Boolean);
+    el("p", { class: "none" }, "File: ", record.original
+      ? el("a", { class: "link", href: `/api/originals/${record.run_id}`, target: "_blank", rel: "noopener", text: record.source_file })
+      : record.source_file)].filter(Boolean);
 }
 
 // What is still to come, given what has happened so far.
@@ -267,7 +286,7 @@ function remaining(job) {
     ["intake", "Reading the invoice"],
     ["validation", "Checking stock, prices and the total"],
     ["review", "Deciding whether this is safe to pay"],
-    ["critique", "Challenging the VP review"],
+    ["critique", "Challenging the automatic review"],
     ...(over ? [["second check", `Looking again, because the total is over ${money(state.second_check_over).replace(".00", "")}`]] : []),
     ["decision", "Pay, hold or reject"],
   ];
@@ -313,12 +332,12 @@ const active = () => activity.jobs.filter((j) => j.status === "waiting" || j.sta
 function drawAdd() {
   const { on_hold: holds, history } = state;
   const finished = history.filter((r) => r.decision !== "hold").slice(0, 3);
-  $("needs-title").textContent = `Needs you (${holds.length})`;
+  $("needs-title").textContent = `On hold (${holds.length})`;
   fill("needs", holds.slice(0, 3), () => holds.length
     ? holds.slice(0, 3).map((r) => row(`#inbox/${r.run_id}`, "hold", r, tidy(r.reasons[0] || ""), { arrow: true }))
-    : [el("p", { class: "none", text: "Nothing needs you right now." })]);
+    : [el("p", { class: "none", text: "Nothing is on hold right now." })]);
   fill("finished", finished, () => finished.length
-    ? finished.map((r) => row(`#inbox/${r.run_id}`, DECISIONS[r.decision][1], r, `${DECISIONS[r.decision][0]}: ${DECISIONS[r.decision][2].toLowerCase()}`, { arrow: true }))
+    ? finished.map((r) => row(`#inbox/${r.run_id}`, DECISIONS[r.decision][1], r, `${DECISIONS[r.decision][0]}: ${meaningOf(r).toLowerCase()}`, { arrow: true }))
     : [el("p", { class: "none", text: "Finished invoices will show up here." })]);
   const unread = activity.unsupported || [];
   $("inbox-note").textContent = unread.length ? `These files in the inbox folder can't be read: ${unread.join(", ")}` : "";
@@ -385,7 +404,7 @@ async function drawInbox(kind, id) {
   }
   drawList(shown);
   if (!shown) {
-    fill("paper", "empty", () => [el("article", { class: "sheet" }, el("h1", { text: "No invoices yet" }), el("p", { text: "Add one and it will show up here." }))]);
+    fill("paper", "empty", () => [el("article", { class: "sheet" }, el("h1", { text: "No invoices yet" }), el("p", {}, el("a", { class: "link", href: "#add", text: "Add an invoice" }), " and it will show up here."))]);
     fill("outcome", "empty", () => []);
     return;
   }
@@ -401,9 +420,11 @@ async function drawInbox(kind, id) {
 
 function drawHistory() {
   const words = $("search").value.trim().toLowerCase();
+  const amount = words.replace(/[$,]/g, "");
   const records = state.history.filter((r) =>
-    (!filter || r.decision === filter) &&
-    [r.vendor, r.invoice_number, r.source_file].some((v) => (v || "").toLowerCase().includes(words)));
+    (!filter || (r.decision === filter && !r.replaced)) &&
+    ([r.vendor, r.invoice_number, r.source_file].some((v) => (v || "").toLowerCase().includes(words)) ||
+      (/^\d[\d.]*$/.test(amount) && (r.total || "").startsWith(amount))));
   $("total-paid").textContent = money(state.total_paid);
   fill("filters", filter || "", () => FILTERS.map(([label, decision]) => {
     const button = el("button", { type: "button", class: "pick", text: label });
@@ -416,19 +437,22 @@ function drawHistory() {
   }));
   fill("records", [activity.version, filter, words], () => {
     if (!records.length) {
-      return [el("p", { class: "none", text: state.history.length ? "No invoices match." : "Checked invoices will show up here." })];
+      return [el("p", { class: "none", text: state.history.length || filter || words ? "No invoices match." : "Checked invoices will show up here." })];
     }
     const rows = records.map((r) => {
-      const [word, mark, meaning] = DECISIONS[r.decision];
+      const [word, mark] = DECISIONS[r.decision];
       const when = new Date(r.finished_at).toLocaleString("en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
       const line = el("tr", {},
         el("td", {}, el("b", { text: vendorOf(r) })),
         el("td", { text: numberOf(r) }),
         el("td", { class: "amount", text: money(r.total, r.currency) }),
-        el("td", {}, el("span", { class: "decision" }, icon(mark, 18), word), el("span", { class: "meaning", text: meaning })),
+        el("td", {}, el("span", { class: "decision" }, icon(mark, 18), word), el("span", { class: "meaning", text: meaningOf(r) })),
         el("td", { text: when }),
         el("td", {}, el("a", { class: "decision", href: `#inbox/${r.run_id}` }, "Open", icon("arrow", 17))));
-      line.addEventListener("click", () => { location.hash = `#inbox/${r.run_id}`; });
+      line.addEventListener("click", () => {
+        location.hash = `#inbox/${r.run_id}`;
+        setTimeout(toTop);
+      });
       return line;
     });
     return [el("div", { class: "scroll" }, el("table", {},
@@ -467,7 +491,10 @@ let lost = false;
 async function update() {
   try {
     const news = await ask("/api/activity");
-    if (news.version !== activity.version || !state) state = await ask("/api/state");
+    if (news.version !== activity.version || !state) {
+      state = await ask("/api/state");
+      results.clear();
+    }
     activity = news;
     if (lost) warn();
     lost = false;
@@ -503,6 +530,7 @@ const add = (files) => act(async () => {
   if (!first) return;
   await update();
   location.hash = `#job/${first}`;
+  setTimeout(toTop);
 });
 
 $("choose").addEventListener("click", () => $("file").click());
@@ -525,6 +553,24 @@ addEventListener("drop", (event) => {
 });
 
 $("search").addEventListener("input", drawHistory);
+
+// A link starts a screen fresh: from the top, and showing what it promises. The
+// browser's Back button keeps the search and place someone had.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest('a[href^="#"]');
+  if (!link) return;
+  if (link.hash === "#history") {
+    filter = undefined;
+    $("search").value = "";
+  }
+  if (link.hash === "#inbox") closed.delete("On hold");
+  setTimeout(toTop);
+});
+
+function toTop() {
+  scrollTo(0, 0);
+  for (const id of ["paper", "outcome"]) $(id).scrollTop = 0;
+}
 
 // Opening the app lands on the plain address. Refreshing a screen doesn't.
 const justOpened = !location.hash;
