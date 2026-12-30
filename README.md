@@ -231,9 +231,9 @@ The brief leaves these open. Limits are in
 command line, web app and inbox folder. They use stand-ins for the AI, so they are free
 and need no key.
 
-I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
-decision: every provided file plus repeats of the two test invoices. That is
-encouraging, but it's a small sample that I also used during development.
+I also tested with live models. In the final run, `grok-4.3` processed all 22 files (the
+20 samples and my two test invoices) in 78 seconds, with the expected decision on every
+one. That is encouraging, but it's a small sample that I also used during development.
 
 ## Limits
 
