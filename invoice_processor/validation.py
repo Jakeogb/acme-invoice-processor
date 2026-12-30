@@ -166,7 +166,7 @@ def _check_vendor(invoice: Invoice, database: Database) -> list[Finding]:
         return []
     message = f"{invoice.vendor} is not an approved vendor"
     if similar := database.similar_vendor(invoice.vendor):
-        message += f", but the name is close to {similar}"
+        message = f"{invoice.vendor} is close to {similar}, but is not an approved vendor"
     return [
         Finding(
             code="unapproved_vendor",
