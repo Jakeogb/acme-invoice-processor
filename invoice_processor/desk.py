@@ -67,7 +67,6 @@ class InvoiceDesk:
         self._log_dir = Path(log_dir)
         self._as_of = as_of
         self._agents = agents or OfflineAgents()
-        self.simulated = isinstance(self._agents, OfflineAgents)
         self.inbox = Path(inbox) if inbox else None
         self.unsupported: list[str] = []  # inbox files we can't read
         self._waiting: deque[Job] = deque()

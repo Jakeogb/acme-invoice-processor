@@ -118,8 +118,6 @@ progress::-webkit-progress-value { background: var(--red); }
 progress::-moz-progress-bar { background: var(--red); }
 .step { display: flex; gap: 13px; padding: 11px 0; border-top: 1px solid var(--line); }
 .step > div { flex: 1; min-width: 0; }
-.step .name { display: flex; justify-content: space-between; gap: 10px; }
-.step .name span { font-size: 12.5px; }
 .step.now { background: var(--tint); margin: 0 -28px; padding: 13px 28px; }
 .blank { width: 20px; flex: none; }
 .back { display: none; margin-bottom: 14px; }

@@ -76,8 +76,9 @@ Acme's invoice email:** new files are checked without a click, then moved to
 
 **To use real AI**, copy `.env.example` to `.env`, add an xAI key, and leave out
 `--offline`. The choice is made at startup, not in the app, so nobody can switch real
-checks off by accident. Simulated AI is always labeled at the top of the page. An OpenAI key is optional and adds a backup. In my tests, invoices
-averaged just over 1 cent each with `grok-4.3`.
+checks off by accident. The terminal says when AI is simulated, and the logs record
+which model did each step. An OpenAI key is optional and adds a backup. In my tests,
+invoices averaged just over 1 cent each with `grok-4.3`.
 
 Results are saved in `logs/`: one JSON file per invoice, plus `audit.jsonl` with
 every step. Add `--json` to print results as JSON.

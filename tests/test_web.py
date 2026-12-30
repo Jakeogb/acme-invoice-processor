@@ -8,7 +8,6 @@ import pytest
 
 from invoice_processor import desk as desk_module
 from invoice_processor import web
-from invoice_processor.live_agents import GrokAgents
 
 from .conftest import AS_OF, INVOICES
 
@@ -250,10 +249,9 @@ def test_other_websites_are_refused(client):
     assert client.get("/api/state", headers={"Host": "evil.example"}).status_code == 403
 
 
-def test_the_page_says_when_the_ai_is_simulated(make):
-    assert make().get("/api/state").json["simulated"] is True
-    live = GrokAgents("no-calls-are-made", "test")
-    assert make(live).get("/api/state").json["simulated"] is False
+def test_the_log_records_which_ai_was_used(client):
+    _, job = process(client, **bill("invoice_1001.txt"))
+    assert "simulated" in result_of(client, job)["mode"]
 
 
 def test_the_app_does_not_start_without_a_key_unless_asked_to_simulate(monkeypatch, capsys):

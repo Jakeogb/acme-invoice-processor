@@ -34,7 +34,7 @@ def create_app(
     agents: Agents | None = None,
     inbox: str | Path | None = None,
 ) -> Flask:
-    """Without agents, the AI is simulated and the page says so.
+    """Without agents, the AI is simulated. The logs say which was used.
 
     The desk is kept at app.extensions["desk"], so the caller can start and stop it.
     """
@@ -82,7 +82,6 @@ def create_app(
     def state():
         records = saved_results(log_dir)
         return jsonify(
-            simulated=desk.simulated,
             second_check_over=str(DEFAULT_SETTINGS.scrutiny_threshold),
             inbox=str(desk.inbox.resolve()) if desk.inbox else None,
             on_hold=[_summary(r) for r in latest_with(records, Decision.HOLD)],
@@ -161,6 +160,8 @@ def main(arguments: list[str] | None = None) -> int:
         desk.reset()
     desk.watch()
     print(f"Open http://127.0.0.1:{options.port} (press Ctrl+C to stop)")
+    if options.offline:
+        print("Using simulated AI (--offline)")
     print(f"Invoices saved to {desk.inbox.resolve()} are checked automatically")
     try:
         app.run(host="127.0.0.1", port=options.port, threaded=True)

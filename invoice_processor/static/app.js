@@ -24,7 +24,6 @@ const STAGES = {
   review: "VP review",
   critique: "Critic",
   "second check": "Second check",
-  backup: "Backup AI",
   payment: "Payment",
 };
 const FILTERS = [["All"], ["Paid", "approve"], ["On hold", "hold"], ["Rejected", "reject"], ["Skipped", "duplicate"]];
@@ -76,8 +75,21 @@ function longDate(value) {
   return new Date(`${value}T00:00`).toLocaleDateString("en-US", { dateStyle: "long" });
 }
 
-// House style for what the AI writes: no long dashes, and a full sentence.
+// Which model did what belongs in the logs. The screens only say what happened.
+const PLAIN = [
+  [/^Read exactly from named fields.*/, "Read straight from the file"],
+  [/^Rule-based reading only$/, "Read the vendor, dates, items and total"],
+  [/^AI and rule-based readings agree$/, "Read twice, and both readings match"],
+  [/^AI reader unavailable .*/, "Read once, because the second reading was not available"],
+  [/^AI looked again because/, "Looked again because"],
+  [/^AI filled in details .*/, "Filled in details the first reading missed"],
+  [/^AI (unavailable: |review incomplete ).*/, "The review could not be finished"],
+  [/ once the AI is available$/, " later"],
+];
+
+// House style: no long dashes, and a full sentence.
 function tidy(text) {
+  for (const [pattern, words] of PLAIN) text = text.replace(pattern, words);
   const plain = text.replace(/\s*[—–]\s*/g, ", ").replace(/…/g, "").trim();
   return plain && plain[0].toUpperCase() + plain.slice(1);
 }
@@ -189,7 +201,6 @@ function stepsFrom(events, record) {
     step.lines.push(wording(event, record));
     // Results saved by earlier versions only say the verdict in words.
     step.verdict = event.verdict || event.message.match(/ says? (hold|reject)\b/)?.[1] || step.verdict || "ok";
-    step.model = event.model || step.model;
   }
   const noticed = record?.report?.findings.filter((f) => f.severity === "warn" && f.code !== "duplicate") || [];
   const rules = steps.findLast((s) => s.stage === "validation");
@@ -201,8 +212,7 @@ function stepRow(step, mode = "done") {
   const mark = mode === "next" ? el("span", { class: "blank" }) : icon(mode === "now" ? "arrow" : { ok: "check", hold: "hold", reject: "cross" }[step.verdict]);
   return el("div", { class: `step ${mode}` }, mark,
     el("div", {},
-      el("div", { class: "name" }, el(mode === "next" ? "span" : "b", { text: STAGES[step.stage] || "Decision" }),
-        step.model && step.model !== "offline" && el("span", { text: step.model })),
+      el(mode === "next" ? "span" : "b", { text: STAGES[step.stage] || "Decision" }),
       ...step.lines.map((text) => el("p", { text }))));
 }
 
@@ -221,10 +231,10 @@ function outcomeOf(record) {
     el("h3", { text: "Why" }),
     el("div", { class: "lines" }, ...record.reasons.map((text) => el("p", { text: tidy(text) }))),
     record.next_steps?.length > 0 && el("h3", { text: "What to do next" }),
-    record.next_steps?.length > 0 && el("div", { class: "lines" }, ...record.next_steps.map((text) => el("p", { text }))),
+    record.next_steps?.length > 0 && el("div", { class: "lines" }, ...record.next_steps.map((text) => el("p", { text: tidy(text) }))),
     el("h2", { text: "How it was checked" }),
     ...stepsFrom(record.events, record).map((step) => stepRow(step)),
-    el("p", { class: "none", text: `File: ${record.source_file}. AI: ${record.mode}.` })].filter(Boolean);
+    el("p", { class: "none", text: `File: ${record.source_file}` })].filter(Boolean);
 }
 
 // What is still to come, given what has happened so far.
@@ -416,10 +426,7 @@ async function draw() {
     else link.removeAttribute("aria-current");
   }
   const count = active().length;
-  $("status").textContent = [
-    state.simulated && "Simulated AI",
-    count && `Checking ${count} invoice${count === 1 ? "" : "s"} now`,
-  ].filter(Boolean).join(", ");
+  $("status").textContent = count ? `Checking ${count} invoice${count === 1 ? "" : "s"} now` : "";
   try {
     if (screen === "add") drawAdd();
     if (screen === "history") drawHistory();
