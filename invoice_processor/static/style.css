@@ -23,7 +23,7 @@ button, .button {
 button:hover { background: var(--tint); }
 button:disabled { color: #000; border-color: var(--line); background: #f3f3f3; cursor: not-allowed; }
 button.quiet { border-color: var(--line); }
-.link, .title a, .options .link {
+.link, .title a {
   border: 0; padding: 0; background: none; font-weight: 700;
   text-decoration: underline; text-decoration-color: var(--red);
   text-decoration-thickness: 2px; text-underline-offset: 4px;
@@ -37,9 +37,11 @@ header {
 .logo img { display: block; }
 nav { display: flex; gap: 30px; align-self: stretch; margin-left: 24px; }
 nav a { display: flex; align-items: center; font-size: 16px; font-weight: 700; }
-nav a:hover { box-shadow: inset 0 -6px var(--tint); }
-nav a[aria-current] { box-shadow: inset 0 -6px var(--red); }
-#status { margin-left: auto; }
+nav a:hover { background: linear-gradient(var(--tint), var(--tint)) bottom / 100% 6px no-repeat; }
+nav a[aria-current] { background: linear-gradient(var(--red), var(--red)) bottom / 100% 6px no-repeat; }
+.app-name { margin-left: auto; text-align: right; }
+.app-name b { display: block; font-size: 22px; line-height: 1.2; }
+#status { font-size: 13.5px; }
 #alert { background: var(--tint); border-bottom: 2px solid var(--red); padding: 12px 28px; font-weight: 700; }
 
 /* Add invoice */
@@ -55,13 +57,11 @@ nav a[aria-current] { box-shadow: inset 0 -6px var(--red); }
 #drop h2 { font-size: 26px; }
 #drop p { font-size: 16px; margin: 3px 0 18px; }
 #choose { border-width: 3px; padding: 12px 34px; font-size: 18px; }
-.options { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 18px; }
 .pick { border-color: var(--line); padding: 7px 14px; margin-left: 6px; }
 .pick[aria-pressed=true] { border-color: var(--red); background: var(--tint); }
-#inbox-note { margin: 12px 0 30px; overflow-wrap: anywhere; }
+#inbox-note { margin: 16px 0 32px; text-align: center; overflow-wrap: anywhere; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; }
 .title { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid var(--red); padding-bottom: 9px; }
-.title.plain { border: 0; padding: 0; }
 
 /* Rows of invoices */
 .row { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
@@ -138,30 +138,29 @@ progress::-moz-progress-bar { background: var(--red); }
 .decision { display: flex; gap: 9px; align-items: center; font-weight: 700; }
 
 /* Pop-ups */
-dialog { margin: auto; border: 0; border-top: 8px solid var(--red); padding: 28px 32px; width: 600px; max-width: calc(100vw - 32px); color: #000; }
-dialog::backdrop { background: rgb(0 0 0 / .5); }
-dialog h2 { font-size: 24px; margin-bottom: 6px; }
-dialog form { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
-#sample-list { max-height: 52vh; overflow-y: auto; margin-top: 14px; }
-#sample-list h3 { padding: 12px 0 6px; border-bottom: 3px solid var(--red); }
-#sample-list button { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 400; padding: 0 6px; }
-#sample-list .row { border: 0; background: none; }
+dialog { margin: auto; border: 0; border-radius: 8px; padding: 26px 28px; width: 380px; max-width: calc(100vw - 32px); color: #000; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { font-size: 20px; }
+.foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 18px; }
 
-/* Tutorial */
-#tour { width: 1240px; padding: 24px 28px; }
-#tour .columns { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 28px; margin-top: 12px; }
-#tour ol { list-style: none; padding: 0; }
-#tour li { display: flex; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
-.number {
-  flex: none; width: 26px; height: 26px; border: 2px solid var(--red); border-radius: 4px; background: #fff;
-  font-weight: 700; font-size: 15px; line-height: 22px; text-align: center;
-}
-.picture { position: relative; border: 1px solid #000; align-self: start; }
-.picture img { display: block; width: 100%; height: auto; }
-.picture .number { position: absolute; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px #fff; background: var(--tint); }
-#tour .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
-#tour .foot label { margin-right: auto; }
-#tour input { accent-color: var(--red); width: 16px; height: 16px; vertical-align: -2px; }
+/* Tour */
+#tour { width: 500px; padding: 48px 24px 22px; }
+#tour h2 { text-align: center; margin-top: 16px; }
+#tour-count { margin-right: auto; }
+#tour-close { position: absolute; top: 10px; right: 12px; border: 0; padding: 8px; }
+#tour-close svg { stroke: #000; }
+#tour-drawing svg { width: 100%; height: auto; border: 1px solid #ccc; border-radius: 6px; }
+#tour-drawing svg * { stroke: none; vector-effect: non-scaling-stroke; }
+#tour-drawing .bar { fill: #e2e2e2; }
+#tour-drawing .dark { fill: #b5b5b5; }
+#tour-drawing .paper { fill: #fff; stroke: #ddd; stroke-width: 1; }
+#tour-drawing .outline { stroke: #ccc; stroke-width: 1.5; }
+#tour-drawing .rule { stroke: #e6e6e6; stroke-width: 1; }
+#tour-drawing .ring { stroke: #b5b5b5; stroke-width: 2; }
+#tour-drawing .mark { stroke: #999; stroke-width: 2; }
+#tour-drawing .page { fill: #fff; stroke: #999; stroke-width: 1.5; }
+#tour-drawing .target { fill: #fef5f5; stroke: var(--red); stroke-width: 2; }
+#tour-drawing .arrow { stroke: var(--red); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
 
 @media (max-width: 1180px) {
   #inbox { grid-template-columns: 300px minmax(0, 1fr); height: auto; }
@@ -176,8 +175,7 @@ dialog form { display: flex; justify-content: flex-end; gap: 12px; margin-top: 2
   .logo img { height: 52px; }
   nav { order: 3; width: 100%; margin: 0; gap: 24px; }
   nav a { padding: 12px 0; }
-  #status { display: none; }
-  #help { margin-left: auto; }
+  .app-name b { font-size: 17px; }
   #add { padding: 24px 16px 40px; }
   #add h1 { font-size: 30px; }
   .two { grid-template-columns: 1fr; gap: 30px; }
@@ -193,10 +191,6 @@ dialog form { display: flex; justify-content: flex-end; gap: 12px; margin-top: 2
   .sheet th, .sheet td { padding: 10px 4px; font-size: 13.5px; }
   #outcome { padding: 20px 16px; }
   .step.now { margin: 0 -16px; padding: 13px 16px; }
-  #tour { padding: 18px 16px; }
-  #tour .columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .picture { grid-row: 1; }
-  .picture .number { width: 16px; height: 16px; font-size: 10px; line-height: 12px; }
   #history { padding: 20px 16px 40px; }
   #search { width: 100%; }
   #records thead { display: none; }

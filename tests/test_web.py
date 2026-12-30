@@ -1,7 +1,6 @@
 """The local web page's server."""
 
 import io
-import re
 import threading
 import time
 
@@ -9,17 +8,24 @@ import pytest
 
 from invoice_processor import desk as desk_module
 from invoice_processor import web
-from invoice_processor.agents import OfflineAgents
+from invoice_processor.live_agents import GrokAgents
 
 from .conftest import AS_OF, INVOICES
 
 PAGE = {"X-Invoice-Page": "1"}
+EXTRA = INVOICES.parent / "extra_invoices"
+
+
+def bill(name):
+    """An upload of one of the files in data/."""
+    folder = INVOICES if (INVOICES / name).exists() else EXTRA
+    return {"file": (io.BytesIO((folder / name).read_bytes()), name)}
 
 
 @pytest.fixture
 def make(tmp_path):
-    def go(live=None, inbox=None):
-        app = web.create_app(tmp_path / "test.db", tmp_path / "logs", AS_OF, live, inbox)
+    def go(agents=None, inbox=None):
+        app = web.create_app(tmp_path / "test.db", tmp_path / "logs", AS_OF, agents, inbox)
         return app.test_client()
 
     return go
@@ -58,22 +64,14 @@ def result_of(client, job):
 
 def test_the_page_and_its_files_load(client):
     page = client.get("/")
-    assert b"Acme invoices" in page.data
+    assert b"Acme Invoice Processor" in page.data
     assert "default-src 'self'" in page.headers["Content-Security-Policy"]
-    for name in ("app.js", "style.css", "icon.svg", "logo.svg"):
+    for name in ("app.js", "tour.js", "style.css", "icon.svg", "logo.svg"):
         assert client.get(f"/static/{name}").status_code == 200
 
 
-def test_every_tutorial_step_has_its_picture(client):
-    script = client.get("/static/app.js").text
-    pictures = re.findall(r'picture: "(\w+)"', script)
-    assert len(pictures) == 5
-    for name in pictures:
-        assert client.get(f"/static/tutorial/{name}.png").data.startswith(b"\x89PNG")
-
-
-def test_a_sample_shows_each_step_then_the_result(client):
-    _, job = process(client, sample="invoices/invoice_1001.txt")
+def test_an_invoice_shows_each_step_then_the_result(client):
+    _, job = process(client, **bill("invoice_1001.txt"))
     stages = [e["stage"] for e in job["events"]]
     assert stages == ["intake", "validation", "review", "critique", "decision", "payment"]
     assert {e["verdict"] for e in job["events"] if e["stage"] != "decision"} == {"ok"}
@@ -86,14 +84,11 @@ def test_a_sample_shows_each_step_then_the_result(client):
     assert [r["invoice_number"] for r in state["paid"]] == ["INV-1001"]
 
 
-def test_every_sample_can_be_queued_at_once(client):
-    samples = client.get("/api/state").json["samples"]
-    assert [(title, len(found)) for title, found in samples] == [
-        ("Provided invoices", 20),
-        ("Our test invoices", 2),
-    ]
-    for sample in [s for _, found in samples for s in found]:
-        response = client.post("/api/process", data={"sample": sample["name"]}, headers=PAGE)
+def test_every_invoice_can_be_queued_at_once(client):
+    paths = sorted([*INVOICES.glob("*.*"), *EXTRA.glob("*.txt")])
+    assert len(paths) == 22
+    for path in paths:
+        response = client.post("/api/process", data=bill(path.name), headers=PAGE)
         assert response.status_code == 200
     assert {j["status"] for j in finish(client)} == {"done"}
     state = client.get("/api/state").json
@@ -110,25 +105,25 @@ def test_every_sample_can_be_queued_at_once(client):
 
 
 @pytest.mark.parametrize(
-    "sample, marks",
+    "name, marks",
     [
-        ("invoices/invoice_1001.txt", set()),
-        ("invoices/invoice_1002.txt", {"item 0"}),
-        ("invoices/invoice_1003.txt", {"item 0", "due_date", "payment_terms", "notes"}),
-        ("invoices/invoice_1009.json", {"vendor", "item 0", "total", "due_date", "subtotal"}),
-        ("invoices/invoice_1010.txt", {"item 3"}),
-        ("invoices/invoice_1014.xml", {"total"}),
-        ("extra_invoices/invoice_2002.txt", {"notes"}),
+        ("invoice_1001.txt", set()),
+        ("invoice_1002.txt", {"item 0"}),
+        ("invoice_1003.txt", {"item 0", "due_date", "payment_terms", "notes"}),
+        ("invoice_1009.json", {"vendor", "item 0", "total", "due_date", "subtotal"}),
+        ("invoice_1010.txt", {"item 3"}),
+        ("invoice_1014.xml", {"total"}),
+        ("invoice_2002.txt", {"notes"}),
     ],
 )
-def test_the_problem_is_marked_on_the_invoice(client, sample, marks):
-    assert set(result_of(client, process(client, sample=sample)[1])["marks"]) == marks
+def test_the_problem_is_marked_on_the_invoice(client, name, marks):
+    assert set(result_of(client, process(client, **bill(name))[1])["marks"]) == marks
 
 
 def test_a_held_invoice_says_what_to_do(client):
-    _, job = process(client, sample="invoices/invoice_1002.txt")
+    _, job = process(client, **bill("invoice_1002.txt"))
     assert "receiving records" in result_of(client, job)["next_steps"][0]
-    _, job = process(client, sample="extra_invoices/invoice_2002.txt")
+    _, job = process(client, **bill("invoice_2002.txt"))
     assert "already on file" in result_of(client, job)["next_steps"][0]
 
 
@@ -147,7 +142,6 @@ def test_an_upload_is_processed_and_its_copy_deleted(client, monkeypatch, tmp_pa
     "form, message",
     [
         ({"file": (io.BytesIO(b"x"), "virus.exe")}, "file types"),
-        ({"sample": "../README.md"}, "Choose an invoice"),
         ({}, "Choose an invoice"),
     ],
 )
@@ -168,29 +162,12 @@ def test_an_unreadable_upload_is_held(client):
     assert client.get("/api/state").json["on_hold"][0]["source_file"] == "broken.pdf"
 
 
-def test_the_ai_choice_applies_to_later_invoices(make):
-    class Real(OfflineAgents):
-        mode = "live (test)"
-
-    client = make(Real())
-    sample = "invoices/invoice_1002.txt"
-    assert result_of(client, process(client, sample=sample)[1])["mode"] == "live (test)"
-    client.post("/api/ai", data={"ai": "simulated"}, headers=PAGE)
-    assert "simulated" in result_of(client, process(client, sample=sample)[1])["mode"]
-
-
-def test_real_ai_needs_a_key(client):
-    response = client.post("/api/ai", data={"ai": "real"}, headers=PAGE)
-    assert response.status_code == 400 and "No AI key" in response.json["error"]
-    assert client.get("/api/activity").json["real_ai"] is False
-
-
 def test_a_crash_is_reported_and_the_next_invoice_still_runs(client, monkeypatch):
-    sample = "invoices/invoice_1001.txt"
+    name = "invoice_1001.txt"
     with monkeypatch.context() as patch:
         patch.setattr(desk_module, "process_and_log", lambda *a: 1 / 0)
-        assert process(client, sample=sample)[1]["status"] == "failed"
-    assert process(client, sample=sample)[1]["status"] == "done"
+        assert process(client, **bill(name))[1]["status"] == "failed"
+    assert process(client, **bill(name))[1]["status"] == "done"
 
 
 def test_invoices_wait_their_turn(client, monkeypatch):
@@ -205,11 +182,10 @@ def test_invoices_wait_their_turn(client, monkeypatch):
     monkeypatch.setattr(desk_module, "process_and_log", slow)
     for name in ("1001", "1006"):
         sample = next(p for p in INVOICES.glob(f"invoice_{name}.*")).name
-        client.post("/api/process", data={"sample": f"invoices/{sample}"}, headers=PAGE)
+        client.post("/api/process", data=bill(sample), headers=PAGE)
     assert started.wait(10)
     jobs = client.get("/api/activity").json["jobs"]
     assert [j["status"] for j in jobs] == ["checking", "waiting"]
-    assert client.post("/api/reset", headers=PAGE).status_code == 409
     release.set()
     assert {j["status"] for j in finish(client)} == {"done"}
 
@@ -258,20 +234,31 @@ def test_an_inbox_file_that_cannot_be_moved_is_not_processed_twice(make, tmp_pat
 
 
 def test_starting_over_allows_paying_again_and_keeps_the_old_results(client, tmp_path):
-    sample = "invoices/invoice_1001.txt"
-    process(client, sample=sample)
-    assert result_of(client, process(client, sample=sample)[1])["decision"] == "duplicate"
-    assert client.post("/api/reset", headers=PAGE).status_code == 200
+    name = "invoice_1001.txt"
+    process(client, **bill(name))
+    assert result_of(client, process(client, **bill(name))[1])["decision"] == "duplicate"
+    client.application.extensions["desk"].reset()
     state = client.get("/api/state").json
     assert (state["history"], state["total_paid"]) == ([], "0")
-    assert result_of(client, process(client, sample=sample)[1])["paid"]
+    assert result_of(client, process(client, **bill(name))[1])["paid"]
     (archive,) = (tmp_path / "logs").glob("results-until-*")
     assert len(list(archive.iterdir())) == 2
 
 
 def test_other_websites_are_refused(client):
-    sample = {"sample": "invoices/invoice_1001.txt"}
-    assert client.post("/api/process", data=sample).status_code == 403
-    assert client.post("/api/ai", data={"ai": "simulated"}).status_code == 403
-    assert client.post("/api/reset").status_code == 403
+    assert client.post("/api/process", data=bill("invoice_1001.txt")).status_code == 403
     assert client.get("/api/state", headers={"Host": "evil.example"}).status_code == 403
+
+
+def test_the_page_says_when_the_ai_is_simulated(make):
+    assert make().get("/api/state").json["simulated"] is True
+    live = GrokAgents("no-calls-are-made", "test")
+    assert make(live).get("/api/state").json["simulated"] is False
+
+
+def test_the_app_does_not_start_without_a_key_unless_asked_to_simulate(monkeypatch, capsys):
+    monkeypatch.setattr(web, "load_dotenv", lambda path: None)
+    for name in ("XAI_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert web.main([]) == 2
+    assert "--offline" in capsys.readouterr().err

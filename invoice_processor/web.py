@@ -5,6 +5,7 @@ this machine and refuses requests that other websites try to send to it.
 """
 
 import argparse
+import sys
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -17,14 +18,12 @@ from werkzeug.utils import secure_filename
 from .agents import Agents
 from .config import DEFAULT_SETTINGS
 from .database import Database
-from .desk import DeskBusyError, InvoiceDesk
+from .desk import InvoiceDesk
 from .live_agents import MissingKeyError, create_agents
 from .models import Decision
-from .readers import SUPPORTED_TYPES, read_invoice
+from .readers import SUPPORTED_TYPES
 from .run_log import latest_with, saved_results
 
-DATA = Path(__file__).parent.parent / "data"
-SAMPLE_FOLDERS = {"Provided invoices": "invoices", "Our test invoices": "extra_invoices"}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
@@ -32,10 +31,10 @@ def create_app(
     db: str | Path = "inventory.db",
     log_dir: str | Path = "logs",
     as_of: date | None = None,
-    live: Agents | None = None,
+    agents: Agents | None = None,
     inbox: str | Path | None = None,
 ) -> Flask:
-    """live is the real AI, or None when no key is set up.
+    """Without agents, the AI is simulated and the page says so.
 
     The desk is kept at app.extensions["desk"], so the caller can start and stop it.
     """
@@ -43,11 +42,7 @@ def create_app(
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
     database = Database(db)
     database.initialize()
-    desk = app.extensions["desk"] = InvoiceDesk(database, log_dir, as_of, live, inbox)
-    samples = [
-        [title, [_about_sample(name, path) for name, path in _samples(folder).items()]]
-        for title, folder in SAMPLE_FOLDERS.items()
-    ]
+    desk = app.extensions["desk"] = InvoiceDesk(database, log_dir, as_of, agents, inbox)
 
     @app.before_request
     def only_from_this_page():
@@ -73,10 +68,6 @@ def create_app(
     def page():
         return app.send_static_file("index.html")
 
-    def refuse_real_ai_without_a_key():
-        if not live:
-            abort(400, "No AI key is set up. Add one to .env, or use simulated AI.")
-
     @app.get("/api/activity")
     def activity():
         """Asked for often, so it stays small. A new version means new results."""
@@ -84,7 +75,6 @@ def create_app(
         return jsonify(
             version=str(results.stat().st_mtime_ns) if results.is_dir() else "",
             jobs=desk.jobs(),
-            real_ai=desk.real_ai,
             unsupported=desk.unsupported,
         )
 
@@ -92,11 +82,9 @@ def create_app(
     def state():
         records = saved_results(log_dir)
         return jsonify(
-            live_mode=live.mode if live else None,
-            file_types=sorted(SUPPORTED_TYPES),
+            simulated=desk.simulated,
             second_check_over=str(DEFAULT_SETTINGS.scrutiny_threshold),
             inbox=str(desk.inbox.resolve()) if desk.inbox else None,
-            samples=samples,
             on_hold=[_summary(r) for r in latest_with(records, Decision.HOLD)],
             paid=[_summary(r) for r in records if r["paid"]],
             rejected=[_summary(r) for r in latest_with(records, Decision.REJECT)],
@@ -113,49 +101,18 @@ def create_app(
 
     @app.post("/api/process")
     def process():
-        if desk.real_ai:
-            refuse_real_ai_without_a_key()
-        if upload := request.files.get("file"):
-            given = Path(upload.filename or "")
-            if given.suffix.lower() not in SUPPORTED_TYPES:
-                abort(400, f"Use one of these file types: {', '.join(sorted(SUPPORTED_TYPES))}")
-            name = (secure_filename(given.stem) or "invoice") + given.suffix.lower()
-            path = Path(tempfile.mkdtemp()) / name
-            upload.save(path)
-            job = desk.add(path, "upload", temporary=True)
-        elif path := _all_samples().get(request.form.get("sample", "")):
-            job = desk.add(path, "sample")
-        else:
+        upload = request.files.get("file")
+        if not upload:
             abort(400, "Choose an invoice first.")
-        return jsonify(job=job.id)
-
-    @app.post("/api/ai")
-    def choose_ai():
-        """Applies to every invoice from now on, including the inbox."""
-        real = request.form.get("ai") == "real"
-        if real:
-            refuse_real_ai_without_a_key()
-        desk.real_ai = real
-        return jsonify(real_ai=real)
-
-    @app.post("/api/reset")
-    def reset():
-        try:
-            desk.reset()
-        except DeskBusyError:
-            abort(409, "Wait until every invoice has been checked, then start over.")
-        return jsonify(ok=True)
+        given = Path(upload.filename or "")
+        if given.suffix.lower() not in SUPPORTED_TYPES:
+            abort(400, f"Use one of these file types: {', '.join(sorted(SUPPORTED_TYPES))}")
+        name = (secure_filename(given.stem) or "invoice") + given.suffix.lower()
+        path = Path(tempfile.mkdtemp()) / name
+        upload.save(path)
+        return jsonify(job=desk.add(path, "upload", temporary=True).id)
 
     return app
-
-
-def _samples(folder: str) -> dict[str, Path]:
-    files = sorted(p for p in (DATA / folder).glob("*") if p.suffix.lower() in SUPPORTED_TYPES)
-    return {f"{folder}/{p.name}": p for p in files}
-
-
-def _all_samples() -> dict[str, Path]:
-    return {name: p for f in SAMPLE_FOLDERS.values() for name, p in _samples(f).items()}
 
 
 def _summary(record: dict) -> dict:
@@ -165,14 +122,8 @@ def _summary(record: dict) -> dict:
     return {f: record[f] for f in fields} | {f: invoice.get(f) for f in about}
 
 
-def _about_sample(name: str, path: Path) -> dict:
-    invoice = read_invoice(path)
-    about = {f: getattr(invoice, f) for f in ("vendor", "invoice_number", "revision", "currency")}
-    return {"name": name, **about, "total": str(invoice.total)}
-
-
 def main(arguments: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="web.py", description="Open the invoice page locally.")
+    parser = argparse.ArgumentParser(prog="web.py", description="Open Acme Invoice Processor on this computer.")
     parser.add_argument("--port", type=int, default=8000, help="(default: %(default)s)")
     parser.add_argument("--db", default="inventory.db", help="database file (%(default)s)")
     parser.add_argument("--log_dir", default="logs", help="where to save logs (%(default)s)")
@@ -187,14 +138,25 @@ def main(arguments: list[str] | None = None) -> int:
         metavar="YYYY-MM-DD",
         help="treat this as today's date (default: the real date)",
     )
+    parser.add_argument(
+        "--offline", action="store_true", help="simulate the AI; needs no key or internet"
+    )
+    parser.add_argument(
+        "--reset_payments",
+        action="store_true",
+        help="for demos: archive old results and forget payments before starting",
+    )
     options = parser.parse_args(arguments)
     load_dotenv(Path(__file__).parent.parent / ".env")
     try:
-        live = create_agents()
-    except MissingKeyError:
-        live = None
-    app = create_app(options.db, options.log_dir, options.as_of, live, options.inbox)
+        agents = create_agents(options.offline)
+    except MissingKeyError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    app = create_app(options.db, options.log_dir, options.as_of, agents, options.inbox)
     desk = app.extensions["desk"]
+    if options.reset_payments:
+        desk.reset()
     desk.watch()
     print(f"Open http://127.0.0.1:{options.port} (press Ctrl+C to stop)")
     print(f"Invoices saved to {desk.inbox.resolve()} are checked automatically")

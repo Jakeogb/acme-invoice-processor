@@ -1,4 +1,4 @@
-"""The invoice desk: one queue for uploads, samples and the inbox folder.
+"""The invoice desk: one queue for uploads and the inbox folder.
 
 The inbox folder stands in for Acme's invoice email. Files saved there are
 picked up and processed without anyone clicking, then moved to inbox/checked.
@@ -26,15 +26,10 @@ log = logging.getLogger(__name__)
 RECENT = 30  # finished jobs the page can still ask about
 
 
-class DeskBusyError(Exception):
-    """Invoices are still being processed."""
-
-
 @dataclass
 class Job:
     path: Path
-    origin: str  # "upload", "sample" or "inbox"
-    agents: Agents
+    origin: str  # "upload" or "inbox"
     temporary: bool = False  # our own copy, to delete afterwards
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     status: str = "waiting"  # then "checking", "done" or "failed"
@@ -65,14 +60,14 @@ class InvoiceDesk:
         database: Database,
         log_dir: str | Path,
         as_of: date | None = None,
-        live: Agents | None = None,
+        agents: Agents | None = None,
         inbox: str | Path | None = None,
     ):
         self._database = database
         self._log_dir = Path(log_dir)
         self._as_of = as_of
-        self.live = live
-        self.real_ai = live is not None
+        self._agents = agents or OfflineAgents()
+        self.simulated = isinstance(self._agents, OfflineAgents)
         self.inbox = Path(inbox) if inbox else None
         self.unsupported: list[str] = []  # inbox files we can't read
         self._waiting: deque[Job] = deque()
@@ -86,8 +81,7 @@ class InvoiceDesk:
     # --- Queue ---
 
     def add(self, path: Path, origin: str, temporary: bool = False) -> Job:
-        agents = self.live if self.real_ai and self.live else OfflineAgents()
-        job = Job(path=path, origin=origin, agents=agents, temporary=temporary)
+        job = Job(path=path, origin=origin, temporary=temporary)
         with self._lock:
             self._waiting.append(job)
             if not self._working:
@@ -111,13 +105,9 @@ class InvoiceDesk:
             _discard(job)
 
     def reset(self) -> None:
-        """Archive the results and forget payments, for a fresh demo."""
-        with self._lock:
-            if self._working:
-                raise DeskBusyError
-            archive_results(self._log_dir)
-            self._database.clear_payments()
-            self._finished.clear()
+        """Archive the results and forget payments. Call this before any work starts."""
+        archive_results(self._log_dir)
+        self._database.clear_payments()
 
     def _work(self) -> None:
         while True:
@@ -148,7 +138,7 @@ class InvoiceDesk:
             job.preview = read_invoice(job.path)
         except InvoiceReadError:
             pass  # the workflow reports it properly
-        workflow = InvoiceWorkflow(self._database, job.agents, as_of=self._as_of)
+        workflow = InvoiceWorkflow(self._database, self._agents, as_of=self._as_of)
         _, saved = process_and_log(workflow, job.path, self._log_dir, job.events.append)
         job.run_id = saved.name.split("_")[0]
 

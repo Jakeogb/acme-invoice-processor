@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Acme invoices</title>
+  <title>Acme Invoice Processor</title>
   <link rel="icon" href="/static/icon.svg">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
+  <script src="/static/tour.js" defer></script>
 </head>
 <body>
   <header>
@@ -16,7 +17,7 @@
       <a href="#inbox">Inbox</a>
       <a href="#history">History</a>
     </nav>
-    <p id="status" role="status">New invoices are checked automatically</p>
+    <div class="app-name"><b>Acme Invoice Processor</b><span id="status" role="status"></span></div>
     <button type="button" id="help">Help</button>
   </header>
 
@@ -32,14 +33,6 @@
         <p>PDF, text, CSV, JSON or XML</p>
         <input id="file" type="file" multiple hidden aria-label="Invoice file">
         <button type="button" id="choose">Choose a file</button>
-      </div>
-      <div class="options">
-        <p>No invoice handy? <button type="button" id="open-samples" class="link">Try a sample</button></p>
-        <div role="group" aria-labelledby="ai-label">
-          <span id="ai-label">Checked by</span>
-          <button type="button" class="pick" data-ai="real">Real AI</button>
-          <button type="button" class="pick" data-ai="simulated">Simulated AI</button>
-        </div>
       </div>
       <p id="inbox-note"></p>
       <div class="two">
@@ -61,7 +54,7 @@
     </section>
 
     <section id="history" hidden>
-      <div class="title plain"><h1>History</h1><button type="button" id="reset">Start over</button></div>
+      <h1>History</h1>
       <div class="filters">
         <div id="filters" role="group" aria-label="Show"></div>
         <p>Total paid <strong id="total-paid"></strong></p>
@@ -71,36 +64,24 @@
     </section>
   </main>
 
-  <dialog id="samples" aria-labelledby="samples-title">
-    <h2 id="samples-title">Try a sample</h2>
-    <p>Pick one and it will be checked right away.</p>
-    <div id="sample-list"></div>
-    <form method="dialog"><button>Close</button></form>
+  <dialog id="welcome" aria-labelledby="welcome-title">
+    <h2 id="welcome-title">Welcome to Acme Invoice Processor</h2>
+    <p>Would you like a quick tour?</p>
+    <div class="foot">
+      <button type="button" id="tour-no" class="quiet">No thanks</button>
+      <button type="button" id="tour-yes">Show me</button>
+    </div>
   </dialog>
 
   <dialog id="tour" aria-labelledby="tour-title">
-    <p id="tour-count"></p>
+    <div id="tour-drawing"></div>
     <h2 id="tour-title"></h2>
-    <p id="tour-lead"></p>
-    <div class="columns">
-      <ol id="tour-steps"></ol>
-      <div id="tour-picture" class="picture"></div>
-    </div>
     <div class="foot">
-      <label><input type="checkbox" id="tour-again"> Show this when the app opens</label>
-      <button type="button" id="tour-close" class="quiet">Close</button>
+      <span id="tour-count"></span>
       <button type="button" id="tour-back" class="quiet">Back</button>
       <button type="button" id="tour-next">Next</button>
     </div>
-  </dialog>
-
-  <dialog id="confirm" aria-labelledby="confirm-title">
-    <h2 id="confirm-title">Start over?</h2>
-    <p>This is for demos. It clears every screen and forgets which invoices were paid, so they can be paid again. Old results move to an archive folder and are not deleted.</p>
-    <form method="dialog">
-      <button value="cancel" class="quiet">Cancel</button>
-      <button value="reset">Start over</button>
-    </form>
+    <button type="button" id="tour-close" aria-label="Close the tour"><svg viewBox="0 0 21 21" width="16" height="16" aria-hidden="true"><path d="M5 5l11 11M16 5L5 16"/></svg></button>
   </dialog>
 </body>
 </html>
