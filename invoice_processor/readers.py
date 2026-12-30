@@ -360,3 +360,4 @@ _READERS = {
     ".txt": _read_text,
     ".pdf": _read_text,
 }
+SUPPORTED_TYPES = frozenset(_READERS)

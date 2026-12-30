@@ -168,6 +168,11 @@ class Database:
         """Release the claim. Only for a payment that definitely did not happen."""
         self._finish_payment("DELETE FROM payments", invoice)
 
+    def clear_payments(self) -> None:
+        """Forget every payment. For demos only."""
+        with self._connect() as db:
+            db.execute("DELETE FROM payments")
+
     def _finish_payment(self, action: str, invoice: Invoice) -> None:
         with self._connect() as db:
             db.execute(
