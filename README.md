@@ -19,7 +19,7 @@ delays. The prototype targets each cause:
 | Today | With this system |
 |---|---|
 | Staff retype every invoice | Text, PDF, CSV, JSON and XML are read automatically |
-| Errors slip through | Stock, prices, math, currency and payment history are checked every time |
+| Errors slip through | Vendor, stock, prices, math, currency and payment history are checked every time |
 | Approval waits in email chains | An agent does the VP-level review, usually in under a minute |
 | Problems are hard to trace | Every step and reason is logged, including which model was used |
 
@@ -118,7 +118,12 @@ the same file again skips it as a duplicate.
 
 **Skipped is not the same as on hold.** Skipped means an exact repeat of a bill that was
 already paid, so there is nothing to do. On hold means it is not paid and a person needs
-to decide. A repeat with a different item, price or total goes on hold.
+to decide. A repeat with a different item, price or total goes on hold. So does a bill
+that matches a paid one except for its invoice number or vendor. A real repeat order can
+look like that too, so a person decides.
+
+**A rejected bill stays rejected.** Adding the same bill again rejects it again. A
+corrected version with the same invoice number goes on hold, so a person sees it.
 
 You can also save files to the `inbox/` folder while the app is running. **That folder
 stands in for Acme's invoice email:** new files are checked without a click, then moved
@@ -158,16 +163,23 @@ once. Copies and revisions of the same invoice take turns, so none is paid twice
 
 ### The main design choice: AI can stop a payment, but can't force one
 
-Fixed code handles stock, math, prices, currency, duplicates and common payment-scam
-wording, and it has the last word over the agents. The agents can turn an approval into
+Fixed code handles approved vendors, stock, math, prices, tax and shipping limits,
+dates, currency, duplicates, earlier rejections and common payment-scam wording, and it has the last word over the agents. The agents can turn an approval into
 a hold, but can't clear a failed check. That matters because invoices are written by
 outsiders, and one could include text meant to talk the AI into paying.
 
 **A person settles the holds.** Approve and pay, and Reject, are on every invoice that
 is on hold, and only a VP or above can use them. This prototype has no login, so it
 assumes the person using it is a VP; the role check is in
-[`approvals.py`](invoice_processor/approvals.py). An approval goes through the same
-pay-once check, so it can't pay a bill twice, and the log records who decided.
+[`approvals.py`](invoice_processor/approvals.py). An approval can pay a repeat
+order that looks like an earlier bill, but never the same invoice number twice for one
+vendor. The log records who decided.
+
+**Only approved vendors are paid automatically.** A fake company can copy a real
+invoice's items and prices, but it isn't on Acme's list, so its bill is held. If the name
+is close to a real vendor's, the reason says so. Names are standardized first, in the same
+step as dates and amounts: "Widgets, Inc." and "Widgets Incorporated" match, but "Widgets
+LLC" doesn't, because it can be a different company.
 
 The same caution covers failures:
 
@@ -184,7 +196,7 @@ The same caution covers failures:
 | 1001, 1004, 1006, 1011, 1012, 1015 | Approve | Passed every check |
 | 1002 | Hold | 20 GadgetX billed, 5 in stock |
 | 1005, 1007, 1013 | Hold | More billed than in stock; 1007 and 1013 also have a wrong total |
-| 1008, 1016 | Hold | Items not in inventory |
+| 1008, 1016 | Hold | Items not in inventory; the vendor on 1008 isn't approved either |
 | 1010 | Hold | WidgetA priced 20% above reference |
 | 1014 | Hold | Billed in euros |
 | 1003 | Reject | $100,000 for an out-of-stock item, plus several fraud signs |
@@ -207,12 +219,15 @@ The brief leaves these open. Limits are in
 | What does stock mean on a bill? | Evidence that the goods arrived | This pays bills; it isn't a store deciding what it can sell |
 | What is "additional scrutiny"? | A second, stricter check by an agent | The brief says to simulate the VP. One setting requires human sign-off over $10K. |
 | What is a fair price? | WidgetA $250, WidgetB $500, GadgetX $750; hold above 10% over | Inferred from the samples, because there is no price list |
+| Which vendors are approved? | The sample vendors, except Fraudster LLC and NoProd Industries | There is no vendor list. Those two only bill for items Acme doesn't have. |
+| How much tax and shipping is normal? | Hold above 15% tax or 20% shipping | The highest in the samples are 10% and about 2% |
+| What about impossible dates? | Hold if due before it was issued, or dated in the future | The document contradicts itself, so the vendor should correct it |
 | What about a wrong total? | Hold | The system shouldn't quietly correct a bill and pay it |
 | What about late invoices? | Warn only | Being late doesn't make a bill wrong |
 
 ## Testing
 
-**246 automated tests** cover the rules, file formats, workflow, approvals, failover,
+**269 automated tests** cover the rules, file formats, workflow, approvals, failover,
 command line, web app and inbox folder. They use stand-ins for the AI, so they are free
 and need no key.
 
@@ -224,7 +239,10 @@ encouraging, but it's a small sample that I also used during development.
 
 - Scanned PDFs without text are held, because there is no OCR.
 - Payments don't reduce stock, so two invoices could bill for the same goods.
-- Vendors aren't checked against an approved list.
+- The approved vendor list has names only, not bank details, so it can't tell when
+  someone uses a real vendor's name. There is no screen for adding vendors yet; the
+  starting list is in `database.py`.
+- A large bill split into smaller, different ones under $10K skips the second check.
 - The app runs on one computer and has no login, so it treats whoever uses it
   as a VP. The inbox is a folder, not real email.
 - With real AI, invoice text goes to xAI, and to OpenAI if the backup is used.
@@ -239,8 +257,8 @@ to get the full workflow working first.
    measure the automation rate, wrong approvals and time saved.
 2. **Match purchase orders and receiving records,** which replaces the stock
    assumption with real evidence.
-3. **Add approved vendors and their bank details,** the strongest defense against
-   redirected payments.
+3. **Add bank details to the approved vendor list,** and only pay the account on file.
+   That is the strongest defense against redirected payments and borrowed names.
 4. **Connect Acme's sign-in,** so approvals carry a real name and role.
 5. **Connect the real inbox and the bank** once the results earn it, starting with small
    invoices.
@@ -253,7 +271,7 @@ to get the full workflow working first.
 | `readers.py`, `normalize.py`, `intake.py` | Read files and compare the two readings |
 | `validation.py` | Business rules |
 | `agents.py`, `live_agents.py` | Agent roles and tools; offline mode is in the first, Grok and OpenAI in the second |
-| `payment.py`, `database.py` | Pay once; stock, prices and payment records |
+| `payment.py`, `database.py` | Pay once; stock, prices, approved vendors, payments and rejections |
 | `approvals.py` | Approve or reject a hold; VP and above only |
 | `desk.py` | The queue and the inbox folder |
 | `config.py` | Limits and settings, including how many invoices are checked at once |
