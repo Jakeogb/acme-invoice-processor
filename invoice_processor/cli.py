@@ -34,7 +34,9 @@ def _parser() -> argparse.ArgumentParser:
         "--invoice_path", required=True, help="an invoice file, or a folder of invoices"
     )
     parser.add_argument(
-        "--offline", action="store_true", help="simulate the AI; needs no key or internet"
+        "--offline",
+        action="store_true",
+        help="offline mode: stand-in code instead of real AI; needs no key or internet",
     )
     parser.add_argument("--json", action="store_true", help="print results as JSON only")
     parser.add_argument(

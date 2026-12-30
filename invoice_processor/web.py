@@ -140,7 +140,9 @@ def main(arguments: list[str] | None = None) -> int:
         help="treat this as today's date (default: the real date)",
     )
     parser.add_argument(
-        "--offline", action="store_true", help="simulate the AI; needs no key or internet"
+        "--offline",
+        action="store_true",
+        help="offline mode: stand-in code instead of real AI; needs no key or internet",
     )
     parser.add_argument(
         "--reset_payments",
@@ -161,7 +163,9 @@ def main(arguments: list[str] | None = None) -> int:
     desk.watch()
     print(f"Open http://127.0.0.1:{options.port} (press Ctrl+C to stop)")
     if options.offline:
-        print("Using simulated AI (--offline)")
+        print("Offline mode: stand-in code reviews invoices, not real AI")
+    else:
+        print(f"Regular mode: real AI reviews invoices, {agents.mode}")
     print(f"Invoices saved to {desk.inbox.resolve()} are checked automatically")
     try:
         app.run(host="127.0.0.1", port=options.port, threaded=True)

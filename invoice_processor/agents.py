@@ -1,7 +1,10 @@
 """The four agent roles: extractor, reviewer (VP), critic and second checker.
 
-This file defines the roles, what they may see and look up, and an offline set
-that imitates them with fixed rules. The real models are in live_agents.py.
+The app has two modes, chosen at startup:
+- Regular mode uses real AI: Grok, with OpenAI as the backup. See live_agents.py.
+- Offline mode (--offline) uses OfflineAgents below: stand-in code, not AI.
+
+This file defines the roles, and what they may see and look up, for both modes.
 
 No agent can approve an invoice the validation rules stopped. That limit is
 enforced in workflow.py, not requested in a prompt.
@@ -168,7 +171,7 @@ _OFFLINE_SUSPICIOUS = re.compile(
 
 
 class OfflineAgents:
-    """Simulated agents: fixed rules, no AI and no internet."""
+    """Offline mode (--offline): stand-in code, with no AI, key or internet."""
 
     mode = "offline (simulated AI)"
     active = "offline"

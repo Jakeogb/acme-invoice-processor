@@ -37,15 +37,29 @@ Acme's real automation rate or savings. A pilot should measure those (see
 
 ## Try it
 
-You need Python; I built and tested this on 3.14. **No API key or internet is
-needed after installation** if you use the simulated AI.
+**The app runs in two modes. You choose one when you start it:**
+
+| | Regular mode | Offline mode |
+|---|---|---|
+| Start it with | no extra option | `--offline` |
+| Who reviews invoices | Grok, with OpenAI as an optional backup | Simple stand-in code, not AI |
+| Needs an API key and internet | Yes | No |
+| Cost | Just over 1 cent per invoice in my tests | Free |
+
+Everything else is the same: file reading, business rules, payments, logs and screens.
+Offline mode lets you try the whole workflow without a key. It can't judge unusual
+wording the way a real model does. The app's screens don't show the mode, but the
+terminal does when it starts, and the logs record it for every invoice.
+
+### 1. Install
+
+You need Python; I built and tested this on 3.14.
 
 Windows:
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python main.py --invoice_path=data/invoices/invoice_1001.txt --offline
 ```
 
 macOS or Linux:
@@ -53,32 +67,58 @@ macOS or Linux:
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python main.py --invoice_path=data/invoices/invoice_1001.txt --offline
 ```
 
-The commands below use the Windows path. On macOS or Linux, use `.venv/bin/python`.
+The commands below are for Windows. On macOS or Linux, use `.venv/bin/python`.
+
+### 2. Try it offline, with no key
+
+```powershell
+.venv\Scripts\python web.py --offline
+```
+
+Open http://127.0.0.1:8000 and drop in any file from `data/invoices/`. Press Ctrl+C in
+the terminal to stop.
+
+### 3. Run it with real AI
+
+1. Copy the example settings file:
+
+   ```powershell
+   copy .env.example .env
+   ```
+
+   On macOS or Linux, use `cp .env.example .env`.
+2. Open `.env` and paste your xAI key right after `XAI_API_KEY=`. Git ignores this file,
+   so your key stays on your computer.
+3. Start the app without `--offline`:
+
+   ```powershell
+   .venv\Scripts\python web.py
+   ```
+
+To add the backup, put an OpenAI key after `OPENAI_API_KEY=`. An OpenAI key also works
+on its own. Without any key, regular mode stops and tells you what to add. It never
+switches to offline mode by itself.
+
+### Other commands
+
+Add `--offline` to the first two to run them without a key.
 
 | To do this | Run |
 |---|---|
-| Open the app at http://127.0.0.1:8000 | `.venv\Scripts\python web.py --offline` |
-| Process every sample | `.venv\Scripts\python main.py --invoice_path=data/invoices --offline` |
-| Run the tests | `.venv\Scripts\python -m pytest` |
+| Process one invoice from the command line | `.venv\Scripts\python main.py --invoice_path=data/invoices/invoice_1001.txt` |
+| Process every sample | `.venv\Scripts\python main.py --invoice_path=data/invoices` |
 | Clear payments and repeat a run | add `--reset_payments` |
+| Run the tests (free, no key) | `.venv\Scripts\python -m pytest` |
 | See every option | `.venv\Scripts\python main.py --help` |
 
 The database is created on first use. An invoice is only paid once, so running
 the same file again reports a duplicate.
 
-The app offers a short tour the first time you open it. Drop in any file from
-`data/invoices/`, or save files to the `inbox/` folder. **That folder stands in for
-Acme's invoice email:** new files are checked without a click, then moved to
-`inbox/checked/`.
-
-**To use real AI**, copy `.env.example` to `.env`, add an xAI key, and leave out
-`--offline`. The choice is made at startup, not in the app, so nobody can switch real
-checks off by accident. The terminal says when AI is simulated, and the logs record
-which model did each step. An OpenAI key is optional and adds a backup. In my tests,
-invoices averaged just over 1 cent each with `grok-4.3`.
+You can also save files to the `inbox/` folder while the app is running. **That folder
+stands in for Acme's invoice email:** new files are checked without a click, then moved
+to `inbox/checked/`.
 
 Results are saved in `logs/`: one JSON file per invoice, plus `audit.jsonl` with
 every step. Add `--json` to print results as JSON.
@@ -120,7 +160,7 @@ The same idea covers failures:
 
 - **Grok is down:** OpenAI takes over for that invoice. It never gives a second
   opinion on a decision Grok already made.
-- **Both are down:** the invoice is held. The app never switches to simulated AI
+- **Both are down:** the invoice is held. The app never switches to offline mode
   on its own.
 - **The bank's answer is unclear:** the invoice is held, not paid again.
 
@@ -199,7 +239,7 @@ to get the full workflow working first.
 | `workflow.py` | The flow and the final decision |
 | `readers.py`, `normalize.py`, `intake.py` | Read files and compare the two readings |
 | `validation.py` | Business rules |
-| `agents.py`, `live_agents.py` | Agent roles, tools, Grok, OpenAI and simulated AI |
+| `agents.py`, `live_agents.py` | Agent roles and tools; offline mode is in the first, Grok and OpenAI in the second |
 | `payment.py`, `database.py` | Pay once; stock, prices and payment records |
 | `desk.py` | The queue and the inbox folder |
 | `run_log.py`, `cli.py`, `web.py`, `static/` | Logs, command line and web app |

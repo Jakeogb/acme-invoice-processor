@@ -1,4 +1,4 @@
-"""The agent roles played by real models: Grok first, OpenAI as the backup.
+"""Regular mode: the agent roles played by real AI, Grok first, OpenAI as the backup.
 
 Both use the same instructions. The backup steps in only when Grok can't give a
 usable answer, never because of what Grok decided.
@@ -340,7 +340,7 @@ def create_agents(offline: bool = False) -> Agents:
     if not choices:
         raise MissingKeyError(
             "No AI key found. Add XAI_API_KEY (or OPENAI_API_KEY) to .env, "
-            "or use --offline to run with simulated AI."
+            "or add --offline to run without AI."
         )
     return choices[0] if len(choices) == 1 else BackupAgents(choices)
 

@@ -1,4 +1,8 @@
-"""Open the local web page: python web.py, then visit http://127.0.0.1:8000"""
+"""Open the app, then visit http://127.0.0.1:8000
+
+Regular mode (real AI, needs a key in .env):              python web.py
+Offline mode (stand-in code, no AI, key or internet):     python web.py --offline
+"""
 
 import sys
 
