@@ -168,6 +168,11 @@ class Database:
         """Release the claim. Only for a payment that definitely did not happen."""
         self._finish_payment("DELETE FROM payments", invoice)
 
+    def total_paid(self) -> Decimal:
+        with self._connect() as db:
+            rows = db.execute("SELECT total FROM payments WHERE status = 'paid'").fetchall()
+        return sum((Decimal(row[0]) for row in rows), Decimal())
+
     def clear_payments(self) -> None:
         """Forget every payment. For demos only."""
         with self._connect() as db:

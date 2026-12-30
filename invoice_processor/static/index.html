@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acme invoice desk</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>Acme invoice desk</h1>
+      <nav aria-label="Main">
+        <button type="button" data-view="process" aria-current="page">Process</button>
+        <button type="button" data-view="hold">On hold <span id="hold-count" class="count">0</span></button>
+        <button type="button" data-view="history">History</button>
+      </nav>
+      <p class="paid">Paid <strong id="total-paid">$0.00</strong></p>
+    </div>
+  </header>
+
+  <main>
+    <section id="process" class="split">
+      <form id="form">
+        <h2>Process an invoice</h2>
+        <label for="sample">Choose a sample</label>
+        <select id="sample"></select>
+
+        <label for="file">Or upload your own</label>
+        <input id="file" type="file">
+        <button type="button" id="clear-file" class="link" hidden>Use a sample instead</button>
+
+        <fieldset>
+          <legend>AI</legend>
+          <label class="choice"><input type="radio" name="ai" value="real">
+            <span>Real AI <small id="live-mode"></small></span></label>
+          <label class="choice"><input type="radio" name="ai" value="simulated">
+            <span>Simulated <small>Free, fixed rules only. No internet needed.</small></span></label>
+        </fieldset>
+
+        <button type="submit" id="go">Process invoice</button>
+        <p id="form-error" class="error" role="alert"></p>
+      </form>
+
+      <div id="run">
+        <div class="empty">
+          <h2>No invoice yet</h2>
+          <p>Pick an invoice and process it. Each check appears here as it happens, followed by the decision.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="hold" hidden>
+      <h2>Waiting for a person</h2>
+      <p class="intro">Nothing here has been paid. Open an invoice to see why it stopped and what to check.</p>
+      <div id="hold-list"></div>
+    </section>
+
+    <section id="history" hidden>
+      <div class="heading">
+        <h2>History</h2>
+        <button type="button" id="reset" class="quiet">Start over</button>
+      </div>
+      <div id="history-list"></div>
+    </section>
+
+    <section id="detail" hidden>
+      <button type="button" id="back" class="link">Back</button>
+      <div id="detail-body"></div>
+    </section>
+  </main>
+
+  <dialog id="confirm-reset" aria-labelledby="reset-title">
+    <h2 id="reset-title">Start over?</h2>
+    <p>This is for demos. It forgets which invoices were paid, so they can be paid again, and clears this page. Saved results move to an archive folder; nothing is deleted from the logs.</p>
+    <form method="dialog">
+      <button value="cancel" class="quiet">Cancel</button>
+      <button value="reset">Start over</button>
+    </form>
+  </dialog>
+</body>
+</html>
