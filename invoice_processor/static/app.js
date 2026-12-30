@@ -180,6 +180,9 @@ function wording(event, record) {
     return tidy(message
       .replace(/lookup_item\((.*?)\)/g, "stock of $1")
       .replace(/payment_history\((.*?)\)/g, "payments for $1")
+      .replace(/lookup_item/g, "Stock lookup")
+      .replace(/payment_history/g, "Payment history")
+      .replace(/\.;/g, ";")
       .replace(/^Found it /, ""));
   }
   if (event.stage !== "validation") return tidy(message);
