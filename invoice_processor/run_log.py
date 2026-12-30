@@ -6,10 +6,13 @@ logs/results/*.json    the full outcome of each invoice
 
 import json
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .models import Event, Result
+from .database import match_key
+from .models import Decision, Event, Result
+from .workflow import InvoiceWorkflow
 
 
 class RunLog:
@@ -44,4 +47,65 @@ class RunLog:
 
 def as_record(result: Result) -> dict:
     """The result as plain data, without repeating the whole document."""
-    return result.model_dump(mode="json", exclude={"invoice": {"source_text"}})
+    record = result.model_dump(mode="json", exclude={"invoice": {"source_text"}})
+    return {**record, "next_steps": result.next_steps()}
+
+
+def process_and_log(
+    workflow: InvoiceWorkflow,
+    file: Path,
+    folder: str | Path,
+    on_event: Callable[[Event], None] | None = None,
+) -> tuple[Result, Path]:
+    """Process one invoice, recording each step before anyone is shown it."""
+    log = RunLog(folder, file.name)
+
+    def report(event: Event) -> None:
+        log.write(event)
+        if on_event:
+            on_event(event)
+
+    try:
+        result = workflow.process(file, on_event=report)
+    except Exception as error:
+        log.write(Event(stage="error", message=repr(error)))
+        raise
+    return result, log.save_result(result)
+
+
+def saved_results(folder: str | Path) -> list[dict]:
+    """Every saved result, newest first, each with the run's id."""
+    records = []
+    for path in (Path(folder) / "results").glob("*.json"):
+        try:
+            record = json.loads(path.read_text("utf-8"))
+            record["finished_at"] = record["events"][-1]["at"]
+        except (ValueError, KeyError, IndexError):
+            continue  # not one of ours, or cut short
+        records.append({**record, "run_id": path.name.split("_")[0]})
+    return sorted(records, key=lambda r: r["finished_at"], reverse=True)
+
+
+def waiting_for_a_person(records: list[dict]) -> list[dict]:
+    """Invoices whose latest result is a hold. Expects newest first."""
+    latest: dict[tuple, dict] = {}
+    for record in records:
+        invoice = record["invoice"] or {}
+        if invoice.get("invoice_number"):
+            key = (
+                match_key(invoice.get("vendor") or ""),
+                invoice["invoice_number"],
+                invoice.get("revision"),
+            )
+        else:
+            key = (record["source_file"],)
+        latest.setdefault(key, record)
+    return [r for r in latest.values() if r["decision"] == Decision.HOLD]
+
+
+def archive_results(folder: str | Path) -> None:
+    """Set saved results aside, without deleting them, for a fresh start."""
+    results = Path(folder) / "results"
+    if results.is_dir():
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        results.rename(results.with_name(f"results-until-{stamp}"))

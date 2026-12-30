@@ -15,7 +15,7 @@ from .live_agents import MissingKeyError, create_agents
 from .models import Decision, Event, Result
 from .payment import mock_payment
 from .readers import SUPPORTED_TYPES
-from .run_log import RunLog, as_record
+from .run_log import as_record, process_and_log
 from .workflow import InvoiceWorkflow
 
 LABELS = {
@@ -114,21 +114,13 @@ def _quiet_payment(vendor, amount):
 
 
 def _process(workflow: InvoiceWorkflow, file: Path, options) -> Result:
-    log = RunLog(options.log_dir, file.name)
-
-    def report(event: Event) -> None:
-        log.write(event)
+    def show(event: Event) -> None:
         if not options.json:
             print(f"  [{event.stage}] {event.message}", flush=True)
 
     if not options.json:
         print(f"\n{file.name}")
-    try:
-        result = workflow.process(file, on_event=report)
-    except Exception as error:
-        log.write(Event(stage="error", message=repr(error)))
-        raise
-    saved = log.save_result(result)
+    result, saved = process_and_log(workflow, file, options.log_dir, show)
     if not options.json:
         _print_result(result, saved)
     return result
@@ -149,20 +141,12 @@ def _print_result(result: Result, saved: Path) -> None:
     print(f"  Decision: {LABELS[result.decision]}{' and paid' if result.paid else ''}")
     for reason in result.reasons:
         print(f"    - {reason}")
-    steps = next_steps(result)
+    steps = result.next_steps()
     if steps:
         print("  What to do next:")
         for step in steps:
             print(f"    - {step}")
     print(f"  Saved: {saved}")
-
-
-def next_steps(result: Result) -> list[str]:
-    """What a person should do about an invoice that was stopped."""
-    if result.decision not in (Decision.HOLD, Decision.REJECT) or not result.report:
-        return []
-    blocking = [f for f in result.report.findings if f.severity in ("hold", "reject")]
-    return list(dict.fromkeys(f.next_step for f in blocking if f.next_step))
 
 
 def _print_summary(results: list[Result]) -> None:

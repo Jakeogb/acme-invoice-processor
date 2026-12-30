@@ -186,3 +186,10 @@ class Result(BaseModel):
     critique: Critique | None = None
     second_check: SecondCheck | None = None
     events: list[Event] = Field(default_factory=list)
+
+    def next_steps(self) -> list[str]:
+        """What a person should do about an invoice that was stopped."""
+        if self.decision not in (Decision.HOLD, Decision.REJECT) or not self.report:
+            return []
+        blocking = [f for f in self.report.findings if f.severity in ("hold", "reject")]
+        return list(dict.fromkeys(f.next_step for f in blocking if f.next_step))
