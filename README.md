@@ -53,7 +53,7 @@ terminal does when it starts, and the logs record it for every invoice.
 
 ### 1. Install
 
-You need Python; I built and tested this on 3.14.
+You need Python 3.11 or newer; I tested this on 3.11 and 3.14.
 
 Windows:
 
