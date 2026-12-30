@@ -8,8 +8,8 @@ This is my solution to the [Galatiq case](docs/case-brief.md).
 
 ![An invoice on hold because its notes redirect the payment](docs/images/held-invoice.jpg)
 
-*This $11,250 test invoice passes every fixed rule. Grok held it because the notes
-redirect the payment and ask Acme not to call to verify. The Acme branding is made up.*
+*This $11,250 test invoice is on hold because its notes redirect the payment and ask
+Acme not to call to verify. The Acme branding is made up.*
 
 ## What it means for Acme
 
@@ -132,8 +132,8 @@ every step. Add `--json` to print results as JSON.
 ```mermaid
 flowchart LR
     A[Read] --> B[Check rules]
-    B --> C[VP review]
-    C --> D[Critique]
+    B --> C[Automatic review]
+    C --> D[Double-check]
     D -->|"disagrees, once"| C
     D -->|"over $10K"| E[Second check]
     E -->|"misread, once"| A
@@ -146,8 +146,8 @@ flowchart LR
 | Agent | Job |
 |---|---|
 | **Reader** | Reads text and PDF invoices. Fixed rules read them too, and any difference is looked at again. |
-| **VP reviewer** | Decides whether to pay, and explains why |
-| **Critic** | Challenges that decision; the reviewer can reconsider once |
+| **Reviewer** (Automatic review) | Plays the VP: decides whether to pay, and explains why |
+| **Critic** (Double-check) | Challenges that decision; the reviewer can reconsider once |
 | **Second checker** | For totals over $10K, goes back to the original document and looks up stock and payment history with tools |
 
 [LangGraph](https://github.com/langchain-ai/langgraph) runs the flow. Agents return
@@ -158,12 +158,18 @@ once. Copies and revisions of the same invoice take turns, so none is paid twice
 
 ### The main design choice: AI can stop a payment, but can't force one
 
-Fixed code handles stock, math, prices, currency and duplicates, and it has the
-last word. The agents can turn an approval into a hold, but can't clear a failed
-check. That matters because invoices are written by outsiders, and one could
-include text meant to talk the AI into paying.
+Fixed code handles stock, math, prices, currency, duplicates and common payment-scam
+wording, and it has the last word over the agents. The agents can turn an approval into
+a hold, but can't clear a failed check. That matters because invoices are written by
+outsiders, and one could include text meant to talk the AI into paying.
 
-The same idea covers failures:
+**A person settles the holds.** Approve and pay, and Reject, are on every invoice that
+is on hold, and only a VP or above can use them. This prototype has no login, so it
+assumes the person using it is a VP; the role check is in
+[`approvals.py`](invoice_processor/approvals.py). An approval goes through the same
+pay-once check, so it can't pay a bill twice, and the log records who decided.
+
+The same caution covers failures:
 
 - **Grok is down:** OpenAI takes over for that invoice. It never gives a second
   opinion on a decision Grok already made.
@@ -206,8 +212,9 @@ The brief leaves these open. Limits are in
 
 ## Testing
 
-**221 automated tests** cover the rules, file formats, workflow, failover, command
-line, web app and inbox folder. They use stand-ins for the AI, so they are free and need no key.
+**246 automated tests** cover the rules, file formats, workflow, approvals, failover,
+command line, web app and inbox folder. They use stand-ins for the AI, so they are free
+and need no key.
 
 I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
 decision: every provided file plus repeats of the two test invoices. That is
@@ -216,11 +223,10 @@ encouraging, but it's a small sample that I also used during development.
 ## Limits
 
 - Scanned PDFs without text are held, because there is no OCR.
-- The hold queue is view-only. Releasing a payment needs logins and a record of
-  who approved it.
 - Payments don't reduce stock, so two invoices could bill for the same goods.
 - Vendors aren't checked against an approved list.
-- The app runs on one computer and has no login. The inbox is a folder, not real email.
+- The app runs on one computer and has no login, so it treats whoever uses it
+  as a VP. The inbox is a folder, not real email.
 - With real AI, invoice text goes to xAI, and to OpenAI if the backup is used.
   Acme would need to approve both.
 
@@ -235,7 +241,7 @@ to get the full workflow working first.
    assumption with real evidence.
 3. **Add approved vendors and their bank details,** the strongest defense against
    redirected payments.
-4. **Let people resolve holds in the app,** with logins and an approval record.
+4. **Connect Acme's sign-in,** so approvals carry a real name and role.
 5. **Connect the real inbox and the bank** once the results earn it, starting with small
    invoices.
 
@@ -248,6 +254,7 @@ to get the full workflow working first.
 | `validation.py` | Business rules |
 | `agents.py`, `live_agents.py` | Agent roles and tools; offline mode is in the first, Grok and OpenAI in the second |
 | `payment.py`, `database.py` | Pay once; stock, prices and payment records |
+| `approvals.py` | Approve or reject a hold; VP and above only |
 | `desk.py` | The queue and the inbox folder |
 | `config.py` | Limits and settings, including how many invoices are checked at once |
 | `run_log.py`, `cli.py`, `web.py`, `static/` | Logs, command line and web app |

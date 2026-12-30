@@ -7,4 +7,4 @@ large invoice passes the rules.
 | File | Total | Purpose | Expected |
 |---|---|---|---|
 | `invoice_2001.txt` | $12,250.00 | Clean and over $10K | Passes both checks and is paid |
-| `invoice_2002.txt` | $11,250.00 | Passes every fixed rule, but the note redirects payment and discourages verification | Held by the second check |
+| `invoice_2002.txt` | $11,250.00 | Stock, prices and math are right, but the note redirects payment and discourages verification | Held as a possible payment scam |
