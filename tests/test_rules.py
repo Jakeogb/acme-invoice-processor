@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from invoice_processor.models import Invoice, LineItem
+from invoice_processor.normalize import standard_vendor
 from invoice_processor.validation import validate
 
 from .conftest import AS_OF
@@ -177,10 +178,13 @@ def test_due_upon_receipt_is_held_but_not_suspicious(database):
     assert report.codes() == {"missing_due_date"}
 
 
-def test_due_date_before_invoice_date_warns(database):
-    report = check(database, due_date=date(2025, 2, 14), payment_terms=None)
-    assert report.outcome == "pass"
-    assert "due_before_invoice" in report.codes()
+def test_impossible_dates_are_held(database):
+    late = check(database, invoice_date=date(2026, 1, 20), due_date=date(2026, 1, 10))
+    assert late.outcome == "hold" and "due_before_invoice" in late.codes()
+    ahead = check(database, invoice_date=date(2026, 2, 3), due_date=date(2026, 3, 5))
+    assert ahead.outcome == "hold" and "future_invoice_date" in ahead.codes()
+    tomorrow = check(database, invoice_date=date(2026, 2, 2), due_date=date(2026, 3, 4))
+    assert tomorrow.outcome == "pass"  # already the next day for some vendors
 
 
 def test_past_due_and_odd_terms_only_warn(database):
@@ -208,7 +212,7 @@ def test_revision_after_payment_is_held(database):
 
 
 def test_same_number_from_another_vendor_only_warns(database):
-    pay(database, make(vendor="Someone Else"))
+    pay(database, make([("WidgetB", 1, 500)], vendor="Someone Else"))
     report = check(database)
     assert report.outcome == "pass"
     assert report.codes() == {"number_used_by_other_vendor"}
@@ -219,3 +223,85 @@ def test_unconfirmed_earlier_payment_is_held(database):
     report = check(database)
     assert report.outcome == "hold"
     assert "payment_unconfirmed" in report.codes()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"invoice_number": "INV-2"},
+        {"vendor": "Someone Else"},
+        {"invoice_number": "INV-2", "invoice_date": date(2026, 1, 16)},
+    ],
+)
+def test_a_paid_bill_with_a_new_number_or_vendor_is_held(database, changes):
+    pay(database, make())
+    report = check(database, **changes)
+    assert report.outcome == "hold"
+    assert "looks_already_paid" in report.codes()
+
+
+def test_a_different_bill_from_the_same_vendor_is_fine(database):
+    pay(database, make())
+    assert check(database, [("WidgetA", 3, 250)], invoice_number="INV-2").outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    "printed, same",
+    [
+        ("WIDGETS INCORPORATED", True),
+        ("Widgets, Inc", True),
+        ("Widgets LLC", False),
+        ("Widgets", False),
+        ("Widget Inc.", False),
+    ],
+)
+def test_company_endings_are_standardized(database, printed, same):
+    pay(database, make(vendor="Widgets Inc."))
+    report = check(database, vendor=printed)
+    assert (report.outcome == "duplicate") == same
+    assert ("unapproved_vendor" in report.codes()) != same
+
+
+@pytest.mark.parametrize(
+    "printed, standard",
+    [
+        ("Gadgets Co.", "gadgets company"),
+        ("MegaWidgets Corp", "megawidgets corporation"),
+        ("Trading Co., Ltd.", "trading company limited"),
+        ("Co Op Foods L.L.C.", "co op foods limited liability company"),
+        ("Inc", "inc"),
+    ],
+)
+def test_standard_vendor(printed, standard):
+    assert standard_vendor(printed) == standard
+
+
+def test_an_unknown_vendor_is_held_and_an_imitation_is_pointed_out(database):
+    assert check(database, vendor="Fraudster LLC").outcome == "hold"
+    (finding,) = check(database, vendor="Widgetts Inc.").findings
+    assert "close to Widgets Inc." in finding.message
+    database.add_vendor("Fraudster LLC")
+    assert check(database, vendor="Fraudster LLC").outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    "extra, outcome",
+    [
+        ({"tax_amount": Decimal(75)}, "pass"),
+        ({"tax_amount": Decimal(76)}, "hold"),
+        ({"shipping": Decimal(100)}, "pass"),
+        ({"shipping": Decimal(9000)}, "hold"),
+    ],
+)
+def test_tax_and_shipping_have_limits(database, extra, outcome):
+    report = check(database, total=500 + sum(extra.values()), **extra)
+    assert report.outcome == outcome
+
+
+def test_a_rejected_bill_stays_rejected(database):
+    database.reject(make())
+    assert check(database).outcome == "reject"
+    for changes in ({"invoice_number": "INV-2"}, {"total": Decimal(500), "revision": "R1"}):
+        assert "rejected_before" in check(database, **changes).codes()
+    assert check(database, [("WidgetA", 1, 250)]).outcome == "hold"  # corrected version
+    assert check(database, [("WidgetA", 1, 250)], invoice_number="INV-3").outcome == "pass"

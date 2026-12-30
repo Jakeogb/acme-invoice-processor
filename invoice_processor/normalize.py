@@ -79,6 +79,29 @@ def normalize_invoice_number(raw: str) -> str:
     return f"INV-{match[1]}" if match else text
 
 
+# Spelled out so "Widgets Inc." and "Widgets Incorporated" are one vendor. Never
+# removed: "Widgets LLC" and "Widgets Inc." can be different companies.
+_COMPANY_ENDINGS = {
+    "inc": "incorporated",
+    "co": "company",
+    "corp": "corporation",
+    "ltd": "limited",
+    "llc": "limited liability company",
+}
+
+
+def standard_vendor(raw: str) -> str:
+    """'Widgets, Inc.' and 'WIDGETS INCORPORATED' both become 'widgets incorporated'."""
+    text = re.sub(r"\bl\.\s?l\.\s?c\b", "llc", raw.lower())
+    words = re.sub(r"[\W_]+", " ", text).split()
+    # Endings can stack ("Trading Co., Ltd."), but the first word is always the name.
+    for i in range(len(words) - 1, 0, -1):
+        if words[i] not in _COMPANY_ENDINGS and words[i] not in _COMPANY_ENDINGS.values():
+            break
+        words[i] = _COMPANY_ENDINGS.get(words[i], words[i])
+    return " ".join(words)
+
+
 def split_item_name(raw: str) -> tuple[str, str | None]:
     """'WidgetA (rush order)' becomes ('WidgetA', 'rush order')."""
     match = re.fullmatch(r"(.+?)\s*\(([^()]*)\)", raw.strip())

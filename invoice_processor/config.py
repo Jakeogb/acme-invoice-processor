@@ -12,6 +12,9 @@ class Settings:
     near_limit_floor: Decimal = Decimal("9500")
     # A unit price more than this fraction above reference is held.
     price_tolerance: Decimal = Decimal("0.10")
+    # Tax or shipping above this share of the items is held.
+    max_tax_share: Decimal = Decimal("0.15")
+    max_shipping_share: Decimal = Decimal("0.20")
     # Allowed rounding difference in invoice math.
     money_tolerance: Decimal = Decimal("0.01")
     # Allowed gap, in days, between the due date and "Net N" terms.

@@ -30,7 +30,8 @@ _UNTRUSTED = (
 )
 
 _POLICY = """Company policy:
-- Fixed rules have already checked stock, prices, math, currency, dates and duplicates.
+- Fixed rules have already checked approved vendors, stock, prices, math, tax and shipping
+  limits, currency, dates, duplicates and earlier rejections.
   Their outcome is "pass", "hold" or "reject". You can't loosen it.
 - Hold means a person at the company must look into it. Reject means it isn't payable as sent.
 - If the rules say hold or reject, give that same decision and explain it.

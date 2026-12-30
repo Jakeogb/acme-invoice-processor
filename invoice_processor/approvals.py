@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .database import Database, match_key
+from .database import Database, vendor_key
 from .models import Decision, Event, Invoice
 from .payment import PaymentError, mock_payment, pay
 from .run_log import latest_with, saved_results, update_result, write_audit
@@ -74,7 +74,7 @@ class Approvals:
         if not (invoice and invoice.vendor and invoice.invoice_number):
             return None
         for paid in self._database.paid_with_number(invoice.invoice_number):
-            if paid.vendor_key == match_key(invoice.vendor):
+            if paid.vendor_key == vendor_key(invoice.vendor):
                 return paid
         return None
 
@@ -114,13 +114,16 @@ class Approvals:
             if approved:
                 invoice = _invoice(record)
                 try:
-                    pay(invoice, decision, self._database, self._send_payment)
+                    # A person has seen that it looks like another bill, and wants it paid.
+                    pay(invoice, decision, self._database, self._send_payment, allow_lookalike=True)
                 except PaymentError as error:
                     self._log(record, Event(stage="payment", message=str(error), verdict="hold"))
                     raise CannotSettleError(str(error)) from error
                 message = f"Paid {invoice.total} to {invoice.vendor}"
                 events.append(Event(stage="payment", message=message, verdict="ok"))
                 self._log(record, events[1])
+            elif record["invoice"]:
+                self._database.reject(_invoice(record))  # so adding it again can't get it paid
             return update_result(
                 self._log_dir,
                 run_id,

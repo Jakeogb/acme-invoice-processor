@@ -111,7 +111,7 @@ def test_every_invoice_can_be_queued_at_once(client):
     [
         ("invoice_1001.txt", set()),
         ("invoice_1002.txt", {"item 0"}),
-        ("invoice_1003.txt", {"item 0", "due_date", "payment_terms", "notes"}),
+        ("invoice_1003.txt", {"vendor", "item 0", "due_date", "payment_terms", "notes"}),
         ("invoice_1009.json", {"vendor", "item 0", "total", "due_date", "subtotal"}),
         ("invoice_1010.txt", {"item 3"}),
         ("invoice_1014.xml", {"total"}),

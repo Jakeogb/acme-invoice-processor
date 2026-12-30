@@ -4,13 +4,14 @@ Each rule returns findings. The most severe finding decides the outcome:
 reject, then hold, then pass. "Pass" means ready for approval, not approved.
 """
 
+import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
 from .config import DEFAULT_SETTINGS, Settings
-from .database import Database, fingerprint, match_key
+from .database import Database, fingerprint, match_key, same_contents, vendor_key
 from .models import Finding, Invoice, Outcome, Severity, ValidationReport
 
 INFO, WARN, HOLD, REJECT = Severity.INFO, Severity.WARN, Severity.HOLD, Severity.REJECT
@@ -49,11 +50,14 @@ def validate(
     as_of = as_of or date.today()
     findings = [
         *_check_required(invoice),
+        *_check_vendor(invoice, database),
         *_check_readability(invoice),
         *_check_items(invoice, database, settings),
         *_check_math(invoice, settings),
+        *_check_extra_charges(invoice, settings),
         *_check_currency(invoice, settings),
         *_check_history(invoice, database),
+        *_check_rejections(invoice, database),
     ]
     # Order matters: suspicion counts for more when real checks failed too.
     findings += _check_fraud(invoice, findings, settings)
@@ -154,6 +158,25 @@ def _check_required(invoice: Invoice) -> list[Finding]:
                 at=at,
             )
     return findings
+
+
+def _check_vendor(invoice: Invoice, database: Database) -> list[Finding]:
+    """Only vendors Acme has already approved can be paid without a person."""
+    if not invoice.vendor or database.is_approved_vendor(invoice.vendor):
+        return []
+    message = f"{invoice.vendor} is not an approved vendor"
+    if similar := database.similar_vendor(invoice.vendor):
+        message += f", but the name is close to {similar}"
+    return [
+        Finding(
+            code="unapproved_vendor",
+            severity=HOLD,
+            message=message,
+            next_step="Verify the company before paying, without using contact details "
+            "from this invoice",
+            marks=["vendor"],
+        )
+    ]
 
 
 def _check_readability(invoice: Invoice) -> list[Finding]:
@@ -299,6 +322,32 @@ def _check_math(invoice: Invoice, settings: Settings) -> list[Finding]:
     return findings
 
 
+def _check_extra_charges(invoice: Invoice, settings: Settings) -> list[Finding]:
+    """Tax and shipping add up correctly at any size, so they need their own limits."""
+    items = sum(
+        (i.quantity * i.unit_price for i in invoice.items if i.quantity and i.unit_price),
+        Decimal(0),
+    )
+    findings = []
+    for name, amount, limit in (
+        ("Tax", invoice.tax_amount, settings.max_tax_share),
+        ("Shipping", invoice.shipping, settings.max_shipping_share),
+    ):
+        if amount is None or items <= 0 or amount <= items * limit:
+            continue
+        findings.append(
+            Finding(
+                code="extra_charge_too_high",
+                severity=HOLD,
+                message=f"{name} is {_money(amount, invoice.currency)}, "
+                f"{amount / items * 100:.0f}% of the items; the limit is {limit * 100:.0f}%",
+                next_step=f"Ask the vendor to explain the {name.lower()} charge",
+                marks=[name.lower()],
+            )
+        )
+    return findings
+
+
 def _check_currency(invoice: Invoice, settings: Settings) -> list[Finding]:
     if invoice.currency != settings.base_currency:
         return [
@@ -327,8 +376,26 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
     if not invoice.invoice_number:
         return []
     findings = []
-    for paid in database.paid_with_number(invoice.invoice_number):
-        if paid.vendor_key != match_key(invoice.vendor or ""):
+    mine = fingerprint(invoice)
+    for paid in database.payments():
+        same_vendor = paid.vendor_key == vendor_key(invoice.vendor)
+        same_number = paid.invoice_number == invoice.invoice_number
+        if same_vendor != same_number and same_contents(paid.fingerprint, mine):
+            # Changing the number or the vendor's name doesn't make it a new bill.
+            changed = "vendor" if same_vendor else "invoice number"
+            findings.append(
+                Finding(
+                    code="looks_already_paid",
+                    severity=HOLD,
+                    message=f"Same {changed}, items and total as {paid.invoice_number}, "
+                    "which was already paid",
+                    next_step="Check whether this is a new order or the same bill again",
+                    marks=["invoice_number" if same_vendor else "vendor", "total"],
+                )
+            )
+        elif not same_number:
+            continue
+        elif not same_vendor:
             # Two vendors can legitimately use the same number.
             findings.append(
                 Finding(
@@ -346,7 +413,7 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
                     next_step="Check with the bank whether the money was sent",
                 )
             )
-        elif paid.fingerprint == fingerprint(invoice):
+        elif paid.fingerprint == mine:
             findings.append(
                 Finding(
                     code="duplicate",
@@ -368,6 +435,35 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _check_rejections(invoice: Invoice, database: Database) -> list[Finding]:
+    """A bill a person turned down can't come back and be paid automatically."""
+    if not invoice.items or invoice.total is None:
+        return []  # too little to recognize it by
+    mine = fingerprint(invoice)
+    vendor, number = json.loads(mine)[:2]
+    before = database.rejections()
+    if mine in before:
+        message = f"{number or 'This bill'} was already rejected; this is the same bill"
+        return [
+            Finding(
+                code="already_rejected", severity=REJECT, message=message, marks=["invoice_number"]
+            )
+        ]
+    for old in before:
+        old_vendor, old_number = json.loads(old)[:2]
+        if old_vendor == vendor and (old_number == number or same_contents(old, mine)):
+            return [
+                Finding(
+                    code="rejected_before",
+                    severity=HOLD,
+                    message=f"Looks like {old_number or 'a bill'}, which was rejected",
+                    next_step="Check that the reason it was rejected has been fixed",
+                    marks=["invoice_number"],
+                )
+            ]
+    return []
 
 
 def _check_fraud(
@@ -430,6 +526,17 @@ def _check_payment_scam(invoice: Invoice) -> list[Finding]:
 
 def _check_dates(invoice: Invoice, as_of: date, settings: Settings) -> list[Finding]:
     findings = []
+    # One day of slack, because a vendor's time zone can be ahead of ours.
+    if invoice.invoice_date and invoice.invoice_date > as_of + timedelta(days=1):
+        findings.append(
+            Finding(
+                code="future_invoice_date",
+                severity=HOLD,
+                message=f"Dated {invoice.invoice_date}, which is in the future",
+                next_step="Ask the vendor for a corrected invoice",
+                marks=["invoice_date"],
+            )
+        )
     if invoice.due_date is None:
         return findings
     if invoice.due_date < as_of:
@@ -438,7 +545,15 @@ def _check_dates(invoice: Invoice, as_of: date, settings: Settings) -> list[Find
         findings.append(Finding(code="past_due", severity=WARN, message=message))
     if invoice.invoice_date and invoice.due_date < invoice.invoice_date:
         message = f"Due {invoice.due_date}, before the invoice date {invoice.invoice_date}"
-        findings.append(Finding(code="due_before_invoice", severity=WARN, message=message))
+        findings.append(
+            Finding(
+                code="due_before_invoice",
+                severity=HOLD,
+                message=message,
+                next_step="Ask the vendor for a corrected invoice",
+                marks=["invoice_date", "due_date"],
+            )
+        )
     terms = re.search(r"\bnet\s*(\d{1,3})\b", invoice.payment_terms or "", re.IGNORECASE)
     if terms and invoice.invoice_date:
         expected = invoice.invoice_date + timedelta(days=int(terms[1]))

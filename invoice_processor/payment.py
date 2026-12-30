@@ -20,15 +20,16 @@ def pay(
     decision: Decision,
     database: Database,
     send: Callable = mock_payment,
+    allow_lookalike: bool = False,
 ) -> None:
     if decision != Decision.APPROVE:
         raise PaymentError(f"Refused: the decision is {decision}, not approve")
     if invoice.currency != "USD":
         raise PaymentError(f"Refused: cannot pay in {invoice.currency}")
     try:
-        database.start_payment(invoice)
+        database.start_payment(invoice, allow_lookalike)
     except AlreadyPaidError as error:
-        raise PaymentError(f"{invoice.invoice_number} has already been claimed or paid") from error
+        raise PaymentError(f"{error} has already been claimed or paid for this bill") from error
 
     try:
         response = send(invoice.vendor, invoice.total)

@@ -1,7 +1,9 @@
 """Settling invoices on hold: who may, what can be paid, and what is recorded."""
 
 import json
+import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -151,3 +153,36 @@ def test_two_clicks_at_once_pay_once(held, desk):
     for thread in threads:
         thread.join()
     assert (outcomes.count("paid"), len(sent)) == (1, 1)
+
+
+def renumbered(tmp_path, number, name="invoice_1001.txt"):
+    path = tmp_path / f"{number}.txt"
+    path.write_text((INVOICES / name).read_text("utf-8").replace("INV-1001", number), "utf-8")
+    return path
+
+
+def test_the_same_bill_under_new_numbers_at_once_is_paid_once(database, tmp_path):
+    workflow = InvoiceWorkflow(database, OfflineAgents(), as_of=AS_OF)
+    paths = [renumbered(tmp_path, f"INV-90{i}") for i in range(8)]
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(workflow.process, paths))
+    assert sorted(r.decision for r in results) == ["approve"] + ["hold"] * 7
+    assert database.total_paid() == 5000
+
+
+def test_a_vp_can_pay_a_repeat_order(database, held, desk, tmp_path):
+    held("invoice_1001.txt")
+    run_id = held(renumbered(tmp_path, "INV-1101"))
+    approvals, sent = desk()
+    approvals.settle(run_id, APPROVE)
+    assert sent == [("Widgets Inc.", "5000.00")]
+
+
+def test_adding_a_rejected_invoice_again_does_not_get_it_paid(database, held, desk, tmp_path):
+    approvals, _ = desk()
+    approvals.settle(held("invoice_1002.txt"), REJECT)
+    with sqlite3.connect(database.path) as db:
+        db.execute("UPDATE inventory SET stock = 100")
+    held("invoice_1002.txt")
+    assert saved_results(tmp_path)[0]["decision"] == "reject"
+    assert database.total_paid() == 0

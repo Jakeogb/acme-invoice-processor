@@ -163,7 +163,7 @@ function sheet(invoice, { marks = [], callouts = [], decision = "hold" } = {}) {
       el("div", {}, el("h1", {}, el("span", { class: marked("vendor"), text: vendorOf(invoice) })), el("p", { text: "Invoice to Acme Corp" })),
       el("h1", {}, el("span", { class: marked("invoice_number"), text: numberOf(invoice) }))),
     el("div", { class: "facts" },
-      fact("Invoice date", invoice.invoice_date ? longDate(invoice.invoice_date) : "Missing"),
+      fact("Invoice date", invoice.invoice_date ? longDate(invoice.invoice_date) : "Missing", "invoice_date"),
       fact("Due date", due, "due_date"),
       fact("Terms", invoice.payment_terms || "Not stated", "payment_terms")),
     lines.length > 0 && el("div", { class: "scroll" }, el("table", {},
@@ -205,7 +205,7 @@ function explain(event, record) {
   if (event.stage === "approval") return message.replace(/ by .*/, "");
   if (event.stage !== "validation") return message;
   if (isRepeat(event)) return "Same vendor, number, items and total as a bill that was already paid.";
-  if (event.verdict === "ok") return "Stock, prices, total and payment history all pass.";
+  if (event.verdict === "ok") return "Vendor, stock, prices, total and payment history all pass.";
   const blocking = record?.report?.findings.filter((f) => ["hold", "reject"].includes(f.severity)) || [];
   if (blocking.length) return blocking.map((f) => f.message).join(". ") + ".";
   return record ? record.reasons.join(". ") : "Found a problem.";

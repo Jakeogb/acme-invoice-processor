@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .database import match_key
+from .database import vendor_key
 from .models import Decision, Event, Result
 from .workflow import InvoiceWorkflow
 
@@ -131,7 +131,7 @@ def latest_with(records: list[dict], decision: Decision) -> list[dict]:
         invoice = record["invoice"] or {}
         if invoice.get("invoice_number"):
             key = (
-                match_key(invoice.get("vendor") or ""),
+                vendor_key(invoice.get("vendor")),
                 invoice["invoice_number"],
                 invoice.get("revision"),
             )

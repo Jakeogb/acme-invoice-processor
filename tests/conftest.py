@@ -13,4 +13,6 @@ AS_OF = date(2026, 2, 1)
 def database(tmp_path):
     db = Database(tmp_path / "test.db")
     db.initialize()
+    for name in ("Test Vendor", "Someone Else"):
+        db.add_vendor(name)
     return db

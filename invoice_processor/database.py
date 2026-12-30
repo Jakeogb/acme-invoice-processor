@@ -1,4 +1,4 @@
-"""Local SQLite store: inventory, reference prices and payments."""
+"""Local SQLite store: inventory, prices, approved vendors, payments and rejections."""
 
 import json
 import re
@@ -7,9 +7,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
+from difflib import get_close_matches
 from pathlib import Path
 
 from .models import Invoice
+from .normalize import standard_vendor
 
 # From the README.
 SEED_STOCK = {"WidgetA": 15, "WidgetB": 10, "GadgetX": 5, "FakeItem": 0}
@@ -18,6 +20,23 @@ SEED_STOCK = {"WidgetA": 15, "WidgetB": 10, "GadgetX": 5, "FakeItem": 0}
 # FakeItem has none on purpose.
 SEED_PRICES = {"WidgetA": "250.00", "WidgetB": "500.00", "GadgetX": "750.00"}
 
+# Our assumption: Acme already knows the vendors in the samples, except the two
+# that have never billed for anything Acme stocks (Fraudster LLC, NoProd Industries).
+SEED_VENDORS = (
+    "Widgets Inc.",
+    "Gadgets Co.",
+    "Precision Parts Ltd.",
+    "Global Supply Chain Partners",
+    "Acme Industrial Supplies",
+    "MegaWidgets Corp",
+    "Consolidated Materials Group",
+    "Summit Manufacturing Co.",
+    "QuickShip Distributers",
+    "Atlas Industrial Supply",
+    "TechParts International",
+    "Reliable Components Inc.",
+)
+
 # The inventory table matches the README exactly, so a database made with the
 # README's own snippet also works. Prices live in a separate table.
 SCHEMA = """
@@ -25,6 +44,11 @@ CREATE TABLE IF NOT EXISTS inventory (item TEXT PRIMARY KEY, stock INTEGER);
 CREATE TABLE IF NOT EXISTS reference_prices (
     item TEXT PRIMARY KEY,
     unit_price TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vendors (vendor_key TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rejections (
+    fingerprint TEXT PRIMARY KEY,
+    rejected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS payments (
     vendor_key TEXT NOT NULL,
@@ -44,6 +68,11 @@ def match_key(text: str) -> str:
     return re.sub(r"[\W_]+", "", text).lower()
 
 
+def vendor_key(name: str | None) -> str:
+    """How vendors are compared: 'Widgets, Inc.' and 'Widgets Incorporated' match."""
+    return match_key(standard_vendor(name or ""))
+
+
 def fingerprint(invoice: Invoice) -> str:
     """Identify the same bill regardless of file format or line order."""
     lines = sorted(
@@ -51,7 +80,7 @@ def fingerprint(invoice: Invoice) -> str:
     )
     return json.dumps(
         [
-            match_key(invoice.vendor or ""),
+            vendor_key(invoice.vendor),
             invoice.invoice_number,
             invoice.revision or "",
             invoice.currency,
@@ -59,6 +88,11 @@ def fingerprint(invoice: Invoice) -> str:
             lines,
         ]
     )
+
+
+def same_contents(first: str, second: str) -> bool:
+    """The same currency, total and items, whatever the vendor or number."""
+    return json.loads(first)[3:] == json.loads(second)[3:]
 
 
 def _plain(value: Decimal | None) -> str:
@@ -84,7 +118,7 @@ class PaidInvoice:
 
 
 class AlreadyPaidError(Exception):
-    """A payment for this vendor and invoice number already exists."""
+    """This bill, or one just like it from the same vendor, already has a payment."""
 
 
 class Database:
@@ -113,6 +147,27 @@ class Database:
                 SEED_PRICES.items(),
             )
 
+            db.executemany(
+                "INSERT INTO vendors VALUES (?, ?) ON CONFLICT(vendor_key) DO NOTHING",
+                [(vendor_key(name), name) for name in SEED_VENDORS],
+            )
+
+    def add_vendor(self, name: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO vendors VALUES (?, ?)", (vendor_key(name), name))
+
+    def is_approved_vendor(self, name: str) -> bool:
+        with self._connect() as db:
+            query = "SELECT 1 FROM vendors WHERE vendor_key = ?"
+            return db.execute(query, (vendor_key(name),)).fetchone() is not None
+
+    def similar_vendor(self, name: str) -> str | None:
+        """An approved vendor with nearly the same name: a typo, or an imitation."""
+        with self._connect() as db:
+            known = dict(db.execute("SELECT vendor_key, name FROM vendors").fetchall())
+        close = get_close_matches(vendor_key(name), known, n=1, cutoff=0.85)
+        return known[close[0]] if close else None
+
     def find_item(self, name: str) -> StockItem | None:
         """Exact match apart from spacing, case and punctuation. No guessing."""
         with self._connect() as db:
@@ -126,30 +181,47 @@ class Database:
         return None
 
     def paid_with_number(self, invoice_number: str) -> list[PaidInvoice]:
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT vendor_key, invoice_number, revision, fingerprint, total, status "
-                "FROM payments WHERE invoice_number = ?",
-                (invoice_number,),
-            ).fetchall()
-        return [PaidInvoice(v, n, r, f, Decimal(t), s == "paid") for v, n, r, f, t, s in rows]
+        return [p for p in self.payments() if p.invoice_number == invoice_number]
 
-    def start_payment(self, invoice: Invoice) -> None:
+    def payments(self) -> list[PaidInvoice]:
+        with self._connect() as db:
+            return _payments(db)
+
+    def reject(self, invoice: Invoice) -> None:
+        """Remember that a person turned this bill down."""
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO rejections (fingerprint) VALUES (?)", (fingerprint(invoice),)
+            )
+
+    def rejections(self) -> list[str]:
+        with self._connect() as db:
+            return [row[0] for row in db.execute("SELECT fingerprint FROM rejections")]
+
+    def start_payment(self, invoice: Invoice, allow_lookalike: bool = False) -> None:
         """Claim the invoice before any money moves.
 
         The primary key lets only one claim succeed, so two runs at the same
-        moment can't both pay.
+        moment can't both pay. The same bill under a new number is refused too,
+        unless a person has looked at it and allowed it.
         """
         if not (invoice.vendor and invoice.invoice_number and invoice.total is not None):
             raise ValueError("Cannot pay without a vendor, invoice number and total")
         try:
             with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")  # nobody else can claim until we finish
+                if not allow_lookalike:
+                    for paid in _payments(db):
+                        if paid.vendor_key == vendor_key(invoice.vendor) and same_contents(
+                            paid.fingerprint, fingerprint(invoice)
+                        ):
+                            raise AlreadyPaidError(paid.invoice_number)
                 db.execute(
                     "INSERT INTO payments "
                     "(vendor_key, invoice_number, revision, fingerprint, total, status) "
                     "VALUES (?, ?, ?, ?, ?, 'started')",
                     (
-                        match_key(invoice.vendor),
+                        vendor_key(invoice.vendor),
                         invoice.invoice_number,
                         invoice.revision or "",
                         fingerprint(invoice),
@@ -174,13 +246,21 @@ class Database:
         return sum((Decimal(row[0]) for row in rows), Decimal())
 
     def clear_payments(self) -> None:
-        """Forget every payment. For demos only."""
+        """Forget every payment and rejection. For demos only."""
         with self._connect() as db:
             db.execute("DELETE FROM payments")
+            db.execute("DELETE FROM rejections")
 
     def _finish_payment(self, action: str, invoice: Invoice) -> None:
         with self._connect() as db:
             db.execute(
                 f"{action} WHERE vendor_key = ? AND invoice_number = ? AND status = 'started'",
-                (match_key(invoice.vendor or ""), invoice.invoice_number),
+                (vendor_key(invoice.vendor), invoice.invoice_number),
             )
+
+
+def _payments(db: sqlite3.Connection) -> list[PaidInvoice]:
+    rows = db.execute(
+        "SELECT vendor_key, invoice_number, revision, fingerprint, total, status FROM payments"
+    )
+    return [PaidInvoice(v, n, r, f, Decimal(t), s == "paid") for v, n, r, f, t, s in rows]
