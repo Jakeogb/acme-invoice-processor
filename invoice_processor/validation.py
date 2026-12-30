@@ -77,46 +77,67 @@ def _money(value: Decimal, currency: str = "USD") -> str:
 def _check_required(invoice: Invoice) -> list[Finding]:
     findings = []
 
-    def add(code: str, severity: Severity, message: str, next_step: str | None = None):
-        findings.append(Finding(code=code, severity=severity, message=message, next_step=next_step))
+    def add(
+        code: str, severity: Severity, message: str, next_step: str | None = None, *, at: str = ""
+    ):
+        findings.append(
+            Finding(
+                code=code,
+                severity=severity,
+                message=message,
+                next_step=next_step,
+                marks=[at] if at else [],
+            )
+        )
 
     if not invoice.vendor:
-        add("missing_vendor", REJECT, "No vendor name")
+        add("missing_vendor", REJECT, "No vendor name", at="vendor")
     if not invoice.invoice_number:
-        add("missing_invoice_number", HOLD, "No invoice number", "Ask the vendor for it")
+        add(
+            "missing_invoice_number",
+            HOLD,
+            "No invoice number",
+            "Ask the vendor for it",
+            at="invoice_number",
+        )
     if not invoice.items:
         add("no_items", HOLD, "No line items found", "Check the original document")
     if invoice.total is None:
-        add("missing_total", HOLD, "No usable total", "Check the original document")
+        add("missing_total", HOLD, "No usable total", "Check the original document", at="total")
     elif invoice.total <= 0:
         shown = _money(invoice.total, invoice.currency)
-        add("non_positive_total", REJECT, f"Total is {shown}, not a payable amount")
+        add("non_positive_total", REJECT, f"Total is {shown}, not a payable amount", at="total")
     if invoice.due_date is None:
         if invoice.due_date_raw:
             message = f"Due date {invoice.due_date_raw!r} is not a usable date"
         else:
             message = "No due date"
-        add("missing_due_date", HOLD, message, "Confirm the due date with the vendor")
+        next_step = "Confirm the due date with the vendor"
+        add("missing_due_date", HOLD, message, next_step, at="due_date")
 
-    for line in invoice.items:
-        label = line.raw_name or "unnamed item"
+    for position, line in enumerate(invoice.items):
+        label, at = line.raw_name or "unnamed item", f"item {position}"
         if not line.name:
-            add("incomplete_line", HOLD, "A line has no item name", "Check the original document")
+            next_step = "Check the original document"
+            add("incomplete_line", HOLD, "A line has no item name", next_step, at=at)
         if line.quantity is None or line.unit_price is None:
             add(
                 "incomplete_line",
                 HOLD,
                 f"{label}: quantity or unit price is missing",
                 "Check the original document",
+                at=at,
             )
         if line.quantity is not None and line.quantity <= 0:
-            add("non_positive_quantity", REJECT, f"{label}: quantity is {_show(line.quantity)}")
+            message = f"{label}: quantity is {_show(line.quantity)}"
+            add("non_positive_quantity", REJECT, message, at=at)
         if line.unit_price is not None and line.unit_price < 0:
             add(
                 "negative_price",
                 HOLD,
                 f"{label}: unit price is negative",
                 "Ask the vendor whether this is a credit",
+                at=at,
             )
     return findings
 
@@ -148,17 +169,22 @@ def _check_items(invoice: Invoice, database: Database, settings: Settings) -> li
     billed: dict[str, Decimal] = defaultdict(Decimal)
     known = {}
     unknown: dict[str, str] = {}
-    for line in invoice.items:
+    places: dict[str, list[str]] = defaultdict(list)
+    for position, line in enumerate(invoice.items):
         if not line.name:
             continue
         item = database.find_item(line.name)
         if item is None:
-            unknown.setdefault(match_key(line.name), line.name)
+            name = unknown.setdefault(match_key(line.name), line.name)
+            places[name].append(f"item {position}")
             continue
         known[item.item] = item
+        places[item.item].append(f"item {position}")
         # Negative lines are rejected elsewhere; don't let them hide an overage.
         billed[item.item] += max(line.quantity or Decimal(0), Decimal(0))
-        findings += _check_price(line, item, invoice.currency, settings)
+        for finding in _check_price(line, item, invoice.currency, settings):
+            finding.marks = [f"item {position}"]
+            findings.append(finding)
 
     for name in unknown.values():
         findings.append(
@@ -167,6 +193,7 @@ def _check_items(invoice: Invoice, database: Database, settings: Settings) -> li
                 severity=HOLD,
                 message=f"{name} is not in inventory",
                 next_step="Check the purchase order, then add the item or dispute the line",
+                marks=places[name],
             )
         )
     # Compare the total per item: lines can each fit while their sum does not.
@@ -180,6 +207,7 @@ def _check_items(invoice: Invoice, database: Database, settings: Settings) -> li
                 severity=HOLD,
                 message=f"Bills for {_show(quantity)} {name}; inventory shows {stock}",
                 next_step="Check receiving records and the purchase order",
+                marks=places[name],
             )
         )
     return findings
@@ -222,7 +250,7 @@ def _check_math(invoice: Invoice, settings: Settings) -> list[Finding]:
     findings = []
     currency = invoice.currency
 
-    def compare(what: str, stated: Decimal | None, expected: Decimal):
+    def compare(what: str, stated: Decimal | None, expected: Decimal, at: str):
         if stated is None or abs(stated - expected) <= settings.money_tolerance:
             return
         findings.append(
@@ -235,6 +263,7 @@ def _check_math(invoice: Invoice, settings: Settings) -> list[Finding]:
                     f"(off by {_money(stated - expected, currency)})"
                 ),
                 next_step="Ask the vendor for a corrected invoice",
+                marks=[at],
             )
         )
 
@@ -243,15 +272,16 @@ def _check_math(invoice: Invoice, settings: Settings) -> list[Finding]:
     if not invoice.items:
         return []
 
-    for line in invoice.items:
-        compare(f"{line.raw_name} line", line.line_total, line.quantity * line.unit_price)
+    for position, line in enumerate(invoice.items):
+        expected = line.quantity * line.unit_price
+        compare(f"{line.raw_name} line", line.line_total, expected, f"item {position}")
     line_sum = sum((line.quantity * line.unit_price for line in invoice.items), Decimal(0))
-    compare("Subtotal", invoice.subtotal, line_sum)
+    compare("Subtotal", invoice.subtotal, line_sum, "subtotal")
     expected_tax = None if invoice.tax_rate is None else line_sum * invoice.tax_rate
     if expected_tax is not None:
-        compare("Tax", invoice.tax_amount, expected_tax)
+        compare("Tax", invoice.tax_amount, expected_tax, "tax")
     tax = invoice.tax_amount if invoice.tax_amount is not None else expected_tax or Decimal(0)
-    compare("Total", invoice.total, line_sum + tax + (invoice.shipping or Decimal(0)))
+    compare("Total", invoice.total, line_sum + tax + (invoice.shipping or Decimal(0)), "total")
     return findings
 
 
@@ -263,6 +293,7 @@ def _check_currency(invoice: Invoice, settings: Settings) -> list[Finding]:
                 severity=HOLD,
                 message=f"Billed in {invoice.currency}, not {settings.base_currency}",
                 next_step="Confirm the exchange rate and how to pay",
+                marks=["total"],
             )
         ]
     if invoice.currency_assumed:
@@ -313,6 +344,7 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
                         "this version is different"
                     ),
                     next_step="Decide whether any difference is owed",
+                    marks=["invoice_number", "total"],
                 )
             )
     return findings
@@ -321,11 +353,15 @@ def _check_history(invoice: Invoice, database: Database) -> list[Finding]:
 def _check_fraud(
     invoice: Invoice, earlier: list[Finding], settings: Settings
 ) -> list[Finding]:
-    signals = []
-    if match := _PRESSURE.search(invoice.source_text):
-        signals.append(f"pressure to pay ({match[0]!r})")
-    if match := _RISKY_PAYMENT.search(invoice.source_text):
-        signals.append(f"risky payment method ({match[0]!r})")
+    signals, marks = [], []
+    for pattern, sign in ((_PRESSURE, "pressure to pay"), (_RISKY_PAYMENT, "risky payment method")):
+        if match := pattern.search(invoice.source_text):
+            signals.append(f"{sign} ({match[0]!r})")
+            marks += [
+                field
+                for field in ("payment_terms", "notes")
+                if pattern.search(getattr(invoice, field) or "")
+            ]
     # "Upon receipt" is ordinary wording: still held, but not suspicious.
     if (
         invoice.due_date is None
@@ -351,6 +387,7 @@ def _check_fraud(
             severity=REJECT if failed else HOLD,
             message=f"Several warning signs: {summary}",
             next_step="Confirm with the vendor using contact details already on file",
+            marks=list(dict.fromkeys(marks)),
         )
     ]
 

@@ -48,7 +48,7 @@ class RunLog:
 def as_record(result: Result) -> dict:
     """The result as plain data, without repeating the whole document."""
     record = result.model_dump(mode="json", exclude={"invoice": {"source_text"}})
-    return {**record, "next_steps": result.next_steps()}
+    return {**record, "next_steps": result.next_steps(), "marks": result.marks()}
 
 
 def process_and_log(
@@ -86,8 +86,8 @@ def saved_results(folder: str | Path) -> list[dict]:
     return sorted(records, key=lambda r: r["finished_at"], reverse=True)
 
 
-def waiting_for_a_person(records: list[dict]) -> list[dict]:
-    """Invoices whose latest result is a hold. Expects newest first."""
+def latest_with(records: list[dict], decision: Decision) -> list[dict]:
+    """Invoices whose latest result is this decision. Expects newest first."""
     latest: dict[tuple, dict] = {}
     for record in records:
         invoice = record["invoice"] or {}
@@ -100,7 +100,7 @@ def waiting_for_a_person(records: list[dict]) -> list[dict]:
         else:
             key = (record["source_file"],)
         latest.setdefault(key, record)
-    return [r for r in latest.values() if r["decision"] == Decision.HOLD]
+    return [r for r in latest.values() if r["decision"] == decision]
 
 
 def archive_results(folder: str | Path) -> None:

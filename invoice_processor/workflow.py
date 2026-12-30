@@ -58,14 +58,19 @@ class State(TypedDict, total=False):
     events: Annotated[list[Event], operator.add]
 
 
-def _event(stage: str, message: str) -> dict:
-    return {"events": [Event(stage=stage, message=message)]}
+_VERDICTS = {"pass": "ok", "approve": "ok", "duplicate": "hold"}
 
 
-def _said(agents: Agents, stage: str, *messages: str) -> dict:
+def _event(stage: str, message: str, verdict: str | None = None) -> dict:
+    return {"events": [Event(stage=stage, message=message, verdict=verdict)]}
+
+
+def _said(agents: Agents, stage: str, *messages: str, verdict: str = "ok") -> dict:
     """Events from an agent, after any note that the model changed."""
     changes = [Event(stage="backup", message=n) for n in agents.take_notices()]
-    said = [Event(stage=stage, message=m, model=agents.active) for m in messages]
+    said = [
+        Event(stage=stage, message=m, model=agents.active, verdict=verdict) for m in messages
+    ]
     return {"events": changes + said}
 
 
@@ -165,11 +170,11 @@ class InvoiceWorkflow:
         try:
             invoice, notes = take_in(state["path"], state["agents"], state.get("reread_feedback"))
         except InvoiceReadError as error:
-            return {"read_error": str(error), **_event("intake", f"Could not read: {error}")}
+            return {"read_error": str(error), **_event("intake", f"Could not read: {error}", "hold")}
         if can_reread(state["path"]):
             events = _said(state["agents"], "intake", *notes)
         else:
-            events = {"events": [Event(stage="intake", message=n) for n in notes]}
+            events = {"events": [Event(stage="intake", message=n, verdict="ok") for n in notes]}
         return {"invoice": invoice, "read_error": "", **events}
 
     def _validate(self, state: State) -> dict:
@@ -182,7 +187,11 @@ class InvoiceWorkflow:
             "critique": None,
             "second_check": None,
             "revisions": 0,
-            **_event("validation", f"Rules say {report.outcome}: {found}"),
+            **_event(
+                "validation",
+                f"Rules say {report.outcome}: {found}",
+                _VERDICTS.get(report.outcome, report.outcome),
+            ),
         }
 
     def _case(self, state: State) -> Case:
@@ -204,7 +213,12 @@ class InvoiceWorkflow:
         return {
             "review": review,
             "revisions": state["revisions"] + int(reconsidering),
-            **_said(state["agents"], "review", f"VP agent says {review.decision}: {review.summary}"),
+            **_said(
+                state["agents"],
+                "review",
+                f"VP agent says {review.decision}: {review.summary}",
+                verdict=_VERDICTS.get(review.decision, review.decision),
+            ),
         }
 
     def _critique(self, state: State) -> dict:
@@ -216,7 +230,10 @@ class InvoiceWorkflow:
             return self._agent_failed(state, "critique", error)
         verdict = "Critic agrees" if critique.agrees else "Critic disagrees: "
         message = verdict + ("" if critique.agrees else "; ".join(critique.problems))
-        return {"critique": critique, **_said(state["agents"], "critique", message)}
+        said = _said(
+            state["agents"], "critique", message, verdict="ok" if critique.agrees else "hold"
+        )
+        return {"critique": critique, **said}
 
     def _second_check(self, state: State) -> dict:
         tools = Toolbox(self._database)
@@ -235,6 +252,7 @@ class InvoiceWorkflow:
                 "second check",
                 f"Looked up: {', '.join(tools.calls)}",
                 f"Found it {verdict}: {details}",
+                verdict="ok" if check.safe_to_pay else "hold",
             ),
         }
         if check.misreads:
@@ -252,7 +270,7 @@ class InvoiceWorkflow:
 
     def _agent_failed(self, state: State, stage: str, error: AgentError) -> dict:
         changes = [Event(stage="backup", message=n) for n in state["agents"].take_notices()]
-        failure = Event(stage=stage, message=f"AI unavailable: {error}")
+        failure = Event(stage=stage, message=f"AI unavailable: {error}", verdict="hold")
         return {"agent_error": f"{stage}: {error}", "events": [*changes, failure]}
 
     def _decide(self, state: State) -> dict:
@@ -302,9 +320,9 @@ class InvoiceWorkflow:
             return {
                 "decision": Decision.HOLD,
                 "reasons": [str(error)],
-                **_event("payment", f"Not paid: {error}"),
+                **_event("payment", f"Not paid: {error}", "hold"),
             }
-        return {"paid": True, **_event("payment", f"Paid {invoice.total} to {invoice.vendor}")}
+        return {"paid": True, **_event("payment", f"Paid {invoice.total} to {invoice.vendor}", "ok")}
 
     # --- Routes ---
 

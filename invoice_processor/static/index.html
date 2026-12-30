@@ -3,78 +3,100 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Acme invoice desk</title>
+  <title>Acme invoices</title>
   <link rel="icon" href="/static/icon.svg">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header>
-    <div class="bar">
-      <h1>Acme invoice desk</h1>
-      <nav aria-label="Main">
-        <button type="button" data-view="process" aria-current="page">Process</button>
-        <button type="button" data-view="hold">On hold <span id="hold-count" class="count">0</span></button>
-        <button type="button" data-view="history">History</button>
-      </nav>
-      <p class="paid">Paid <strong id="total-paid">$0.00</strong></p>
-    </div>
+    <a href="#add" class="logo"><img src="/static/logo.svg" alt="Acme" height="70"></a>
+    <nav aria-label="Main">
+      <a href="#add">Add invoice</a>
+      <a href="#inbox">Inbox</a>
+      <a href="#history">History</a>
+    </nav>
+    <p id="status" role="status">New invoices are checked automatically</p>
+    <button type="button" id="help">Help</button>
   </header>
 
+  <p id="alert" role="alert" hidden></p>
+
   <main>
-    <section id="process" class="split">
-      <form id="form">
-        <h2>Process an invoice</h2>
-        <label for="sample">Choose a sample</label>
-        <select id="sample"></select>
-
-        <label for="file">Or upload your own</label>
-        <input id="file" type="file">
-        <button type="button" id="clear-file" class="link" hidden>Use a sample instead</button>
-
-        <fieldset>
-          <legend>AI</legend>
-          <label class="choice"><input type="radio" name="ai" value="real">
-            <span>Real AI <small id="live-mode"></small></span></label>
-          <label class="choice"><input type="radio" name="ai" value="simulated">
-            <span>Simulated <small>Free, fixed rules only. No internet needed.</small></span></label>
-        </fieldset>
-
-        <button type="submit" id="go">Process invoice</button>
-        <p id="form-error" class="error" role="alert"></p>
-      </form>
-
-      <div id="run">
-        <div class="empty">
-          <h2>No invoice yet</h2>
-          <p>Pick an invoice and process it. Each check appears here as it happens, followed by the decision.</p>
+    <section id="add" hidden>
+      <h1>Add an invoice</h1>
+      <p class="lead">Drop it in. We read it, check it and pay it if everything is right.</p>
+      <div id="drop">
+        <svg viewBox="0 0 21 21" width="64" height="64" aria-hidden="true"><path d="M10.500 16V4M5 9l5.500-5.500L16 9M4 18h13"/></svg>
+        <h2>Drop an invoice here</h2>
+        <p>PDF, text, CSV, JSON or XML</p>
+        <input id="file" type="file" multiple hidden aria-label="Invoice file">
+        <button type="button" id="choose">Choose a file</button>
+      </div>
+      <div class="options">
+        <p>No invoice handy? <button type="button" id="open-samples" class="link">Try a sample</button></p>
+        <div role="group" aria-labelledby="ai-label">
+          <span id="ai-label">Checked by</span>
+          <button type="button" class="pick" data-ai="real">Real AI</button>
+          <button type="button" class="pick" data-ai="simulated">Simulated AI</button>
         </div>
+      </div>
+      <p id="inbox-note"></p>
+      <div class="two">
+        <section>
+          <div class="title"><h2 id="needs-title">Needs you</h2><a href="#inbox">See all</a></div>
+          <div id="needs"></div>
+        </section>
+        <section>
+          <div class="title"><h2>Just finished</h2><a href="#history">See all</a></div>
+          <div id="finished"></div>
+        </section>
       </div>
     </section>
 
-    <section id="hold" hidden>
-      <h2>Waiting for a person</h2>
-      <p class="intro">Nothing here has been paid. Open an invoice to see why it stopped and what to check.</p>
-      <div id="hold-list"></div>
+    <section id="inbox" hidden>
+      <div id="list"></div>
+      <div id="paper"></div>
+      <div id="outcome"></div>
     </section>
 
     <section id="history" hidden>
-      <div class="heading">
-        <h2>History</h2>
-        <button type="button" id="reset" class="quiet">Start over</button>
+      <div class="title plain"><h1>History</h1><button type="button" id="reset">Start over</button></div>
+      <div class="filters">
+        <div id="filters" role="group" aria-label="Show"></div>
+        <p>Total paid <strong id="total-paid"></strong></p>
+        <input id="search" type="search" placeholder="Search vendor or invoice" aria-label="Search vendor or invoice">
       </div>
-      <div id="history-list"></div>
-    </section>
-
-    <section id="detail" hidden>
-      <button type="button" id="back" class="link">Back</button>
-      <div id="detail-body"></div>
+      <div id="records"></div>
     </section>
   </main>
 
-  <dialog id="confirm-reset" aria-labelledby="reset-title">
-    <h2 id="reset-title">Start over?</h2>
-    <p>This is for demos. It forgets which invoices were paid, so they can be paid again, and clears this page. Saved results move to an archive folder; nothing is deleted from the logs.</p>
+  <dialog id="samples" aria-labelledby="samples-title">
+    <h2 id="samples-title">Try a sample</h2>
+    <p>Pick one and it will be checked right away.</p>
+    <div id="sample-list"></div>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+
+  <dialog id="tour" aria-labelledby="tour-title">
+    <p id="tour-count"></p>
+    <h2 id="tour-title"></h2>
+    <p id="tour-lead"></p>
+    <div class="columns">
+      <ol id="tour-steps"></ol>
+      <div id="tour-picture" class="picture"></div>
+    </div>
+    <div class="foot">
+      <label><input type="checkbox" id="tour-again"> Show this when the app opens</label>
+      <button type="button" id="tour-close" class="quiet">Close</button>
+      <button type="button" id="tour-back" class="quiet">Back</button>
+      <button type="button" id="tour-next">Next</button>
+    </div>
+  </dialog>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Start over?</h2>
+    <p>This is for demos. It clears every screen and forgets which invoices were paid, so they can be paid again. Old results move to an archive folder and are not deleted.</p>
     <form method="dialog">
       <button value="cancel" class="quiet">Cancel</button>
       <button value="reset">Start over</button>

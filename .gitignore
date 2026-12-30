@@ -17,3 +17,6 @@ __pycache__/
 
 # Run logs can contain vendor details
 logs/
+
+# Stands in for the invoice email
+inbox/

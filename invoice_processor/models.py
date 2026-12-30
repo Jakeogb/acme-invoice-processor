@@ -5,6 +5,7 @@ normalize.build_invoice, turns that into an Invoice. The LLM reader will
 return a RawInvoice too, so AI output goes through the same checks.
 """
 
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -112,6 +113,8 @@ class Finding(BaseModel):
     severity: Severity
     message: str
     next_step: str | None = None
+    # Where it is on the invoice: a field name, or "item 0" for the first line.
+    marks: list[str] = Field(default_factory=list)
 
 
 class ValidationReport(BaseModel):
@@ -171,6 +174,7 @@ class Event(BaseModel):
     stage: str
     message: str
     model: str | None = None  # which model said it, if any
+    verdict: Literal["ok", "hold", "reject"] | None = None  # if this step reached one
     at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -189,7 +193,35 @@ class Result(BaseModel):
 
     def next_steps(self) -> list[str]:
         """What a person should do about an invoice that was stopped."""
-        if self.decision not in (Decision.HOLD, Decision.REJECT) or not self.report:
+        if self.decision not in (Decision.HOLD, Decision.REJECT):
             return []
-        blocking = [f for f in self.report.findings if f.severity in ("hold", "reject")]
-        return list(dict.fromkeys(f.next_step for f in blocking if f.next_step))
+        if not self.report:
+            return ["Open the original document, because it could not be read"]
+        steps = list(dict.fromkeys(f.next_step for f in self._blocking() if f.next_step))
+        if steps or self.decision == Decision.REJECT:
+            return steps
+        last = self.events[-1] if self.events else None
+        if last and last.stage == "payment":
+            return ["Check with the bank before trying again"]
+        if self.review and self.critique and (self.second_check or not self._needs_second_check()):
+            return ["Confirm with the vendor using contact details already on file"]
+        return ["Add this invoice again once the AI is available"]
+
+    def marks(self) -> list[str]:
+        """Which parts of the invoice stopped it."""
+        found = [mark for f in self._blocking() for mark in f.marks]
+        notes = (self.invoice.notes or "") if self.invoice else ""
+        if self.decision == Decision.HOLD and not found and notes:
+            said = " ".join(self.reasons).lower()
+            words = notes.lower().split()
+            phrases = (" ".join(words[i : i + 4]) for i in range(len(words) - 3))
+            if re.search(r"\bnotes?\b", said) or any(p in said for p in phrases):
+                found.append("notes")
+        return list(dict.fromkeys(found))
+
+    def _needs_second_check(self) -> bool:
+        return bool(self.report and self.report.needs_second_check)
+
+    def _blocking(self) -> list[Finding]:
+        findings = self.report.findings if self.report else []
+        return [f for f in findings if f.severity in ("hold", "reject")]
