@@ -1,0 +1,197 @@
+# Invoice processing for Acme Corp
+
+A working prototype that reads an invoice, checks it, decides whether it should
+be paid, and pays it through a mock bank call. Clean invoices go straight
+through. Anything doubtful stops, with the reason and the next step for a person.
+
+This is my solution to the [Galatiq case](docs/case-brief.md).
+
+![An invoice on hold because its notes redirect the payment](docs/images/held-invoice.jpg)
+
+*This $11,250 test invoice passes every fixed rule. Grok held it because the notes
+redirect the payment and ask Acme not to call to verify.*
+
+## What it means for Acme
+
+Acme loses $2M a year to manual processing, with a 30% error rate and 5-day
+delays. The prototype targets each cause:
+
+| Today | With this system |
+|---|---|
+| Staff retype every invoice | Text, PDF, CSV, JSON and XML are read automatically |
+| Errors slip through | Stock, prices, math, currency and payment history are checked every time |
+| Approval waits in email chains | An agent does the VP-level review, usually in under a minute |
+| Problems are hard to trace | Every step and reason is logged, including which model was used |
+
+The 20 sample files contain 16 different invoices:
+
+| Decision | Invoices | Billed amount |
+|---|---|---|
+| Approved and paid | 6 | $29,115.00 |
+| On hold for a person | 8 | $88,630.80 and €4,125.00 |
+| Rejected | 2 | See INV-1003 and INV-1009 below |
+
+The case data is deliberately full of problems, so this split doesn't predict
+Acme's real automation rate or savings. A pilot should measure those (see
+[Next steps](#next-steps)).
+
+## Try it
+
+You need Python; I built and tested this on 3.14. **No API key or internet is
+needed after installation** if you use the simulated AI.
+
+Windows:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python main.py --invoice_path=data/invoices/invoice_1001.txt --offline
+```
+
+macOS or Linux:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python main.py --invoice_path=data/invoices/invoice_1001.txt --offline
+```
+
+The commands below use the Windows path. On macOS or Linux, use `.venv/bin/python`.
+
+| To do this | Run |
+|---|---|
+| Open the web page at http://127.0.0.1:8000 | `.venv\Scripts\python web.py` |
+| Process every sample | `.venv\Scripts\python main.py --invoice_path=data/invoices --offline` |
+| Run the tests | `.venv\Scripts\python -m pytest` |
+| Clear payments and repeat a run | add `--reset_payments` |
+| See every option | `.venv\Scripts\python main.py --help` |
+
+The database is created on first use. An invoice is only paid once, so running
+the same file again reports a duplicate.
+
+**To use real AI**, copy `.env.example` to `.env`, add an xAI key, and leave out
+`--offline`. An OpenAI key is optional and adds a backup. In my tests, invoices
+averaged just over 1 cent each with `grok-4.3`.
+
+Results are saved in `logs/`: one JSON file per invoice, plus `audit.jsonl` with
+every step. Add `--json` to print results as JSON.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Read] --> B[Check rules]
+    B --> C[VP review]
+    C --> D[Critique]
+    D -->|"disagrees, once"| C
+    D -->|"over $10K"| E[Second check]
+    E -->|"misread, once"| A
+    D -->|"$10K or less"| F{Decide}
+    E --> F
+    F -->|"approve"| G[Pay]
+    F -->|"hold or reject"| H[Log the reason]
+```
+
+| Agent | Job |
+|---|---|
+| **Reader** | Reads text and PDF invoices. Fixed rules read them too, and any difference is looked at again. |
+| **VP reviewer** | Decides whether to pay, and explains why |
+| **Critic** | Challenges that decision; the reviewer can reconsider once |
+| **Second checker** | For totals over $10K, goes back to the original document and looks up stock and payment history with tools |
+
+[LangGraph](https://github.com/langchain-ai/langgraph) runs the flow. Agents return
+structured data, and both loops are capped so they can't run until they get a "yes".
+
+### The main design choice: AI can stop a payment, but can't force one
+
+Fixed code handles stock, math, prices, currency and duplicates, and it has the
+last word. The agents can turn an approval into a hold, but can't clear a failed
+check. That matters because invoices are written by outsiders, and one could
+include text meant to talk the AI into paying.
+
+The same idea covers failures:
+
+- **Grok is down:** OpenAI takes over for that invoice. It never gives a second
+  opinion on a decision Grok already made.
+- **Both are down:** the invoice is held. The app never switches to simulated AI
+  on its own.
+- **The bank's answer is unclear:** the invoice is held, not paid again.
+
+## Decisions on the sample invoices
+
+| Invoice | Decision | Main reason |
+|---|---|---|
+| 1001, 1004, 1006, 1011, 1012, 1015 | Approve | Passed every check |
+| 1002 | Hold | 20 GadgetX billed, 5 in stock |
+| 1005, 1007, 1013 | Hold | More billed than in stock; 1007 and 1013 also have a wrong total |
+| 1008, 1016 | Hold | Items not in inventory |
+| 1010 | Hold | WidgetA priced 20% above reference |
+| 1014 | Hold | Billed in euros |
+| 1003 | Reject | $100,000 for an out-of-stock item, plus several fraud signs |
+| 1009 | Reject | No vendor, negative quantity and total |
+
+INV-1011, 1012 and 1013 each come in two formats, and a bill is only paid once. The
+revised INV-1004 is held if the original was already paid; if not, it can be paid.
+
+Every sample over $10K fails a rule, so I added
+[two test invoices](data/extra_invoices/README.md): one clean, one suspicious.
+
+## Assumptions
+
+The brief leaves these open. Limits are in
+[`config.py`](invoice_processor/config.py).
+
+| Question | My answer | Why |
+|---|---|---|
+| Is "hold" allowed? | Yes, alongside approve and reject | Rejecting a valid bill because Acme's data is wrong just moves the problem |
+| What does stock mean on a bill? | Evidence that the goods arrived | This pays bills; it isn't a store deciding what it can sell |
+| What is "additional scrutiny"? | A second, stricter check by an agent | The brief says to simulate the VP. One setting requires human sign-off over $10K. |
+| What is a fair price? | WidgetA $250, WidgetB $500, GadgetX $750; hold above 10% over | Inferred from the samples, because there is no price list |
+| What about a wrong total? | Hold | The system shouldn't quietly correct a bill and pay it |
+| What about late invoices? | Warn only | Being late doesn't make a bill wrong |
+
+## Testing
+
+**212 automated tests** cover the rules, file formats, workflow, failover, command
+line and web page. They use stand-ins for the AI, so they are free and need no key.
+
+I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
+decision: every provided file plus repeats of the two test invoices. That is
+encouraging, but it's a small sample that I also used during development.
+
+## Limits
+
+- Scanned PDFs without text are held, because there is no OCR.
+- The hold queue is view-only. Releasing a payment needs logins and a record of
+  who approved it.
+- Payments don't reduce stock, so two invoices could bill for the same goods.
+- Vendors aren't checked against an approved list.
+- The web page runs on one computer and has no login.
+- With real AI, invoice text goes to xAI, and to OpenAI if the backup is used.
+  Acme would need to approve both.
+
+I left out real email and bank connections, currency conversion and cloud hosting
+to get the full workflow working first.
+
+## Next steps
+
+1. **Run alongside staff without paying.** Compare decisions on real invoices, and
+   measure the automation rate, wrong approvals and time saved.
+2. **Match purchase orders and receiving records,** which replaces the stock
+   assumption with real evidence.
+3. **Add approved vendors and their bank details,** the strongest defense against
+   redirected payments.
+4. **Let people resolve holds in the app,** with logins and an approval record.
+5. **Connect email and the bank** once the results earn it, starting with small
+   invoices.
+
+## Code guide
+
+| File in `invoice_processor/` | What it does |
+|---|---|
+| `workflow.py` | The flow and the final decision |
+| `readers.py`, `normalize.py`, `intake.py` | Read files and compare the two readings |
+| `validation.py` | Business rules |
+| `agents.py`, `live_agents.py` | Agent roles, tools, Grok, OpenAI and simulated AI |
+| `payment.py`, `database.py` | Pay once; stock, prices and payment records |
+| `run_log.py`, `cli.py`, `web.py` | Logs, command line and web page |
