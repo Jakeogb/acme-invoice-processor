@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 from .agents import AgentError, Agents, Case, OfflineAgents, Toolbox
 from .models import Critique, RawInvoice, Review, SecondCheck
 
-GROK_MODEL = "grok-4.7"
+GROK_MODEL = "grok-4.3"  # the cheapest Grok that made every expected decision
 OPENAI_MODEL = "gpt-6-luna"  # OpenAI's cheapest current model
 XAI_URL = "https://api.x.ai/v1"
 
