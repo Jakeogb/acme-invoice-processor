@@ -3,11 +3,13 @@
 import io
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
 from invoice_processor import desk as desk_module
 from invoice_processor import web
+from invoice_processor.config import DEFAULT_SETTINGS
 
 from .conftest import AS_OF, INVOICES
 
@@ -169,24 +171,38 @@ def test_a_crash_is_reported_and_the_next_invoice_still_runs(client, monkeypatch
     assert process(client, **bill(name))[1]["status"] == "done"
 
 
-def test_invoices_wait_their_turn(client, monkeypatch):
-    started, release = threading.Event(), threading.Event()
+def test_several_are_checked_at_once_but_copies_wait(client, monkeypatch):
+    five = replace(DEFAULT_SETTINGS, invoices_at_once=5)
+    monkeypatch.setattr(desk_module, "DEFAULT_SETTINGS", five)
+    release = threading.Event()
     real = desk_module.process_and_log
 
     def slow(*arguments):
-        started.set()
         release.wait(10)
         return real(*arguments)
 
     monkeypatch.setattr(desk_module, "process_and_log", slow)
-    for name in ("1001", "1006"):
-        sample = next(p for p in INVOICES.glob(f"invoice_{name}.*")).name
-        client.post("/api/process", data=bill(sample), headers=PAGE)
-    assert started.wait(10)
-    jobs = client.get("/api/activity").json["jobs"]
-    assert [j["status"] for j in jobs] == ["checking", "waiting"]
+    names = ["1011.pdf", "1011.txt", "1001.txt", "1002.txt", "1003.txt", "1008.txt", "1010.txt"]
+    for name in names:
+        client.post("/api/process", data=bill(f"invoice_{name}"), headers=PAGE)
+
+    def files(status):
+        jobs = client.get("/api/activity").json["jobs"]
+        return [j["source_file"] for j in jobs if j["status"] == status]
+
+    for _ in range(500):
+        if len(files("checking")) == 5:
+            break
+        time.sleep(0.01)
+    # The second copy of 1011 lets others past. Five run at once, so 1010 waits too.
+    assert files("waiting") == ["invoice_1011.txt", "invoice_1010.txt"]
     release.set()
     assert {j["status"] for j in finish(client)} == {"done"}
+    decisions = {r["source_file"]: r["decision"] for r in client.get("/api/state").json["history"]}
+    assert (decisions["invoice_1011.pdf"], decisions["invoice_1011.txt"]) == (
+        "approve",
+        "duplicate",
+    )
 
 
 def test_the_inbox_folder_is_checked_on_its_own(make, tmp_path):

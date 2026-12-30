@@ -3,10 +3,14 @@
 import json
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
 from invoice_processor import cli
+from invoice_processor.agents import OfflineAgents
+from invoice_processor.config import DEFAULT_SETTINGS
 
 from .conftest import INVOICES
 
@@ -93,6 +97,26 @@ def test_a_folder_is_processed_with_a_summary(run):
     # Ten files: eight invoices, the second copy of 1013 and the late 1004 revision.
     assert "ON HOLD: 10" in out
     assert "Total paid: 29,115.00 USD" in out
+
+
+def test_several_invoices_wait_for_the_ai_at_the_same_time(run, monkeypatch):
+    original, lock = OfflineAgents.review, threading.Lock()
+    now = most = 0
+
+    def slow(self, case):
+        nonlocal now, most
+        with lock:
+            now += 1
+            most = max(most, now)
+        time.sleep(0.1)
+        with lock:
+            now -= 1
+        return original(self, case)
+
+    monkeypatch.setattr(OfflineAgents, "review", slow)
+    code, out, _ = run(INVOICES)
+    assert (code, most) == (0, DEFAULT_SETTINGS.invoices_at_once)
+    assert "Total paid: 29,115.00 USD" in out and "DUPLICATE, SKIPPED: 2" in out
 
 
 def test_running_twice_does_not_pay_twice_unless_reset(run):

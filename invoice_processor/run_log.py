@@ -5,6 +5,7 @@ logs/results/*.json    the full outcome of each invoice
 """
 
 import json
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -13,6 +14,9 @@ from pathlib import Path
 from .database import match_key
 from .models import Decision, Event, Result
 from .workflow import InvoiceWorkflow
+
+
+_AUDIT_LOCK = threading.Lock()  # several invoices share the audit file
 
 
 class RunLog:
@@ -36,12 +40,15 @@ class RunLog:
             "model": event.model,
             "message": event.message,
         }
-        with open(self._folder / "audit.jsonl", "a", encoding="utf-8") as file:
+        with _AUDIT_LOCK, open(self._folder / "audit.jsonl", "a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
 
     def save_result(self, result: Result) -> Path:
         path = self._folder / "results" / f"{self.run_id}_{Path(self._source_file).stem}.json"
-        path.write_text(json.dumps(as_record(result), indent=2, ensure_ascii=False), "utf-8")
+        # Renamed into place, so nobody reads a half-written result.
+        unfinished = path.with_suffix(".tmp")
+        unfinished.write_text(json.dumps(as_record(result), indent=2, ensure_ascii=False), "utf-8")
+        unfinished.replace(path)
         return path
 
 

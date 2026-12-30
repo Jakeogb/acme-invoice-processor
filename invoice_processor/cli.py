@@ -5,16 +5,18 @@ import contextlib
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .config import DEFAULT_SETTINGS
 from .database import Database
 from .live_agents import MissingKeyError, create_agents
 from .models import Decision, Event, Result
-from .payment import mock_payment
-from .readers import SUPPORTED_TYPES
+from .readers import SUPPORTED_TYPES, quick_look
 from .run_log import as_record, process_and_log
 from .workflow import InvoiceWorkflow
 
@@ -79,22 +81,14 @@ def main(arguments: list[str] | None = None) -> int:
     database.initialize()
     if options.reset_payments:
         database.clear_payments()
-    workflow = InvoiceWorkflow(
-        database,
-        agents,
-        as_of=options.as_of,
-        send_payment=_quiet_payment if options.json else mock_payment,
-    )
+    workflow = InvoiceWorkflow(database, agents, as_of=options.as_of)
 
-    results, crashed = [], 0
-    if not options.json:
+    # With --json, progress and the bank's messages go to stderr.
+    with contextlib.redirect_stdout(sys.stderr) if options.json else contextlib.nullcontext():
         print(f"AI: {agents.mode}")
-    for file in files:
-        try:
-            results.append(_process(workflow, file, options))
-        except Exception as error:  # one bad file must not stop the rest
-            crashed += 1
-            print(f"{file.name}: failed unexpectedly: {error!r}", file=sys.stderr)
+        finished = _process_all(workflow, files, options.log_dir)
+    results = [finished[file] for file in files if file in finished]
+    crashed = len(files) - len(results)
 
     if options.json:
         records = [as_record(r) for r in results]
@@ -109,22 +103,47 @@ def _fail(message: str) -> int:
     return 2
 
 
-def _quiet_payment(vendor, amount):
-    """Keep the bank's message out of JSON output."""
-    with contextlib.redirect_stdout(sys.stderr):
-        return mock_payment(vendor, amount)
+def _process_all(workflow: InvoiceWorkflow, files: list[Path], log_dir: str) -> dict[Path, Result]:
+    """Process several invoices at once. Leaves out any that crashed.
+
+    Files with the same invoice number run in order, one after the other, so a
+    copy or revision is compared with what was already paid.
+    """
+    if len(files) == 1:
+        print(f"\n{files[0].name}")
+    else:
+        print(f"Processing {len(files)} files, up to {DEFAULT_SETTINGS.invoices_at_once} at once")
+    groups: dict[str, list[Path]] = {}
+    for file in files:
+        look = quick_look(file)
+        groups.setdefault((look and look.invoice_number) or str(file), []).append(file)
+    finished: dict[Path, Result] = {}
+
+    def work(group: list[Path]) -> None:
+        for file in group:
+            # One invoice prints as it goes. Several each print in one piece.
+            lines = [] if len(files) == 1 else [f"\n{file.name}"]
+            say = (lambda line: print(line, flush=True)) if len(files) == 1 else lines.append
+            try:
+                finished[file] = _process(workflow, file, log_dir, say)
+            except Exception as error:  # one bad file must not stop the rest
+                print(f"{file.name}: failed unexpectedly: {error!r}", file=sys.stderr)
+            if len(files) > 1:
+                print("\n".join(lines) + "\n", end="", flush=True)
+
+    with ThreadPoolExecutor(DEFAULT_SETTINGS.invoices_at_once) as pool:
+        list(pool.map(work, groups.values()))
+    return finished
 
 
-def _process(workflow: InvoiceWorkflow, file: Path, options) -> Result:
+def _process(
+    workflow: InvoiceWorkflow, file: Path, log_dir: str, say: Callable[[str], None]
+) -> Result:
     def show(event: Event) -> None:
-        if not options.json:
-            print(f"  [{event.stage}] {event.message}", flush=True)
+        say(f"  [{event.stage}] {event.message}")
 
-    if not options.json:
-        print(f"\n{file.name}")
-    result, saved = process_and_log(workflow, file, options.log_dir, show)
-    if not options.json:
-        _print_result(result, saved)
+    result, saved = process_and_log(workflow, file, log_dir, show)
+    _print_result(result, saved, say)
     return result
 
 
@@ -135,20 +154,20 @@ def _amount(result: Result) -> str:
     return f"{invoice.total:,.2f} {invoice.currency}"
 
 
-def _print_result(result: Result, saved: Path) -> None:
+def _print_result(result: Result, saved: Path, say: Callable[[str], None]) -> None:
     invoice = result.invoice
     if invoice:
         number, vendor = invoice.invoice_number or "no number", invoice.vendor or "no vendor"
-        print(f"\n  {number} | {vendor} | {_amount(result)}")
-    print(f"  Decision: {LABELS[result.decision]}{' and paid' if result.paid else ''}")
+        say(f"\n  {number} | {vendor} | {_amount(result)}")
+    say(f"  Decision: {LABELS[result.decision]}{' and paid' if result.paid else ''}")
     for reason in result.reasons:
-        print(f"    - {reason}")
+        say(f"    - {reason}")
     steps = result.next_steps()
     if steps:
-        print("  What to do next:")
+        say("  What to do next:")
         for step in steps:
-            print(f"    - {step}")
-    print(f"  Saved: {saved}")
+            say(f"    - {step}")
+    say(f"  Saved: {saved}")
 
 
 def _print_summary(results: list[Result]) -> None:

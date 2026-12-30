@@ -261,7 +261,7 @@ function progressOf(job) {
   const waiting = job.status === "waiting";
   return [backLink(),
     el("h1", { text: waiting ? "Waiting" : "Checking" }),
-    el("p", { text: waiting ? "Another invoice is being checked first." : `Started ${job.seconds} seconds ago` }),
+    el("p", { text: waiting ? "Other invoices are being checked first." : `Started ${job.seconds} seconds ago` }),
     el("progress", { max: order.length, value: at, ariaLabel: "Progress" }),
     el("p", { text: `Step ${Math.min(at + 1, order.length)} of ${order.length}` }),
     el("h2", { text: "Checks so far" }),

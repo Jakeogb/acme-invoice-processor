@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import re
+import threading
 import xml.etree.ElementTree as ET
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,8 @@ import pymupdf
 
 from .models import Invoice, Issue, RawInvoice, RawLineItem
 from .normalize import build_invoice
+
+_PDF_LOCK = threading.Lock()  # PyMuPDF can't be used by two threads at once
 
 
 class InvoiceReadError(Exception):
@@ -321,7 +324,7 @@ def _read_text(text: str) -> RawInvoice:
 def _pdf_text(path: Path) -> str:
     """Rebuild visual rows from word positions, so table rows stay together."""
     try:
-        with pymupdf.open(path) as document:
+        with _PDF_LOCK, pymupdf.open(path) as document:
             if document.needs_pass:
                 raise InvoiceReadError(f"{path.name} is password protected")
             pages = [_page_rows(page) for page in document]
@@ -361,3 +364,11 @@ _READERS = {
     ".pdf": _read_text,
 }
 SUPPORTED_TYPES = frozenset(_READERS)
+
+
+def quick_look(path: Path) -> Invoice | None:
+    """A first reading without AI, or None. The workflow reports any problem properly."""
+    try:
+        return read_invoice(path)
+    except Exception:
+        return None

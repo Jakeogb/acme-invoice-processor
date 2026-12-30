@@ -19,6 +19,8 @@ class Settings:
     # Fraud signs needed before suspicion affects the outcome.
     fraud_signal_limit: int = 2
     base_currency: str = "USD"
+    # Most of the time goes to waiting for the AI, so several are checked together.
+    invoices_at_once: int = 10
     # If True, a person must sign off every invoice over the threshold.
     human_signoff_over_threshold: bool = False
 

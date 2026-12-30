@@ -149,6 +149,9 @@ flowchart LR
 [LangGraph](https://github.com/langchain-ai/langgraph) runs the flow. Agents return
 structured data, and both loops are capped so they can't run until they get a "yes".
 
+Almost all the time goes to waiting for the AI, so up to 10 invoices are checked at
+once. Copies and revisions of the same invoice take turns, so none is paid twice.
+
 ### The main design choice: AI can stop a payment, but can't force one
 
 Fixed code handles stock, math, prices, currency and duplicates, and it has the
@@ -199,7 +202,7 @@ The brief leaves these open. Limits are in
 
 ## Testing
 
-**220 automated tests** cover the rules, file formats, workflow, failover, command
+**221 automated tests** cover the rules, file formats, workflow, failover, command
 line, web app and inbox folder. They use stand-ins for the AI, so they are free and need no key.
 
 I also tested with live models. With `grok-4.3`, all 39 runs gave the expected
@@ -242,4 +245,5 @@ to get the full workflow working first.
 | `agents.py`, `live_agents.py` | Agent roles and tools; offline mode is in the first, Grok and OpenAI in the second |
 | `payment.py`, `database.py` | Pay once; stock, prices and payment records |
 | `desk.py` | The queue and the inbox folder |
+| `config.py` | Limits and settings, including how many invoices are checked at once |
 | `run_log.py`, `cli.py`, `web.py`, `static/` | Logs, command line and web app |

@@ -1,5 +1,8 @@
 """The invoice desk: one queue for uploads and the inbox folder.
 
+Several invoices are checked at once, but files with the same invoice number take
+turns. The first is settled before the next, so a copy is seen as a copy.
+
 The inbox folder stands in for Acme's invoice email. Files saved there are
 picked up and processed without anyone clicking, then moved to inbox/checked.
 """
@@ -15,9 +18,10 @@ from datetime import date
 from pathlib import Path
 
 from .agents import Agents, OfflineAgents
+from .config import DEFAULT_SETTINGS
 from .database import Database
 from .models import Event, Invoice
-from .readers import SUPPORTED_TYPES, InvoiceReadError, read_invoice
+from .readers import SUPPORTED_TYPES, quick_look
 from .run_log import archive_results, process_and_log
 from .workflow import InvoiceWorkflow
 
@@ -33,10 +37,14 @@ class Job:
     temporary: bool = False  # our own copy, to delete afterwards
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     status: str = "waiting"  # then "checking", "done" or "failed"
-    preview: Invoice | None = None  # a quick reading to show while checking
+    preview: Invoice | None = None  # a quick reading to show until it is checked
     events: list[Event] = field(default_factory=list)
     started: float | None = None
     run_id: str | None = None
+
+    @property
+    def key(self) -> str:
+        return (self.preview and self.preview.invoice_number) or self.id
 
     def as_record(self) -> dict:
         preview = self.preview and self.preview.model_dump(mode="json", exclude={"source_text"})
@@ -53,7 +61,7 @@ class Job:
 
 
 class InvoiceDesk:
-    """Processes one invoice at a time, in the order they arrive."""
+    """Checks a few invoices at once, in the order they arrive."""
 
     def __init__(
         self,
@@ -70,21 +78,21 @@ class InvoiceDesk:
         self.inbox = Path(inbox) if inbox else None
         self.unsupported: list[str] = []  # inbox files we can't read
         self._waiting: deque[Job] = deque()
-        self._current: Job | None = None
+        self._current: list[Job] = []
         self._finished: deque[Job] = deque(maxlen=RECENT)
         self._lock = threading.Lock()
-        self._working = False
+        self._workers = 0
         self._sizes: dict[Path, tuple] = {}  # inbox files seen on the last look
         self._taken: dict[Path, tuple] = {}  # inbox files already in the queue
 
     # --- Queue ---
 
     def add(self, path: Path, origin: str, temporary: bool = False) -> Job:
-        job = Job(path=path, origin=origin, temporary=temporary)
+        job = Job(path=path, origin=origin, temporary=temporary, preview=quick_look(path))
         with self._lock:
             self._waiting.append(job)
-            if not self._working:
-                self._working = True
+            if self._workers < DEFAULT_SETTINGS.invoices_at_once:
+                self._workers += 1
                 # Not a daemon: closing the app must not cut a payment short.
                 threading.Thread(target=self._work).start()
         return job
@@ -92,12 +100,11 @@ class InvoiceDesk:
     def jobs(self) -> list[dict]:
         """Everything in progress, then recently finished, newest first."""
         with self._lock:
-            current = [self._current] if self._current else []
-            jobs = [*current, *self._waiting, *reversed(self._finished)]
+            jobs = [*self._current, *self._waiting, *reversed(self._finished)]
         return [job.as_record() for job in jobs]
 
     def stop(self) -> None:
-        """Finish the current invoice, then stop. Waiting inbox files stay put."""
+        """Finish the invoices being checked, then stop. Waiting inbox files stay put."""
         with self._lock:
             dropped, self._waiting = list(self._waiting), deque()
         for job in dropped:
@@ -111,10 +118,15 @@ class InvoiceDesk:
     def _work(self) -> None:
         while True:
             with self._lock:
-                if not self._waiting:
-                    self._working = False
+                busy = {job.key for job in self._current}
+                job = next((job for job in self._waiting if job.key not in busy), None)
+                if not job:
+                    # Anything left waits for a copy of itself. The worker on
+                    # that copy looks here again when it finishes.
+                    self._workers -= 1
                     return
-                job = self._current = self._waiting.popleft()
+                self._waiting.remove(job)
+                self._current.append(job)
             try:
                 self._process(job)
                 job.status = "done"
@@ -128,15 +140,11 @@ class InvoiceDesk:
                     log.warning("Could not move or delete %s", job.path)
                 with self._lock:
                     self._finished.append(job)
-                    self._current = None
+                    self._current.remove(job)
 
     def _process(self, job: Job) -> None:
         job.started = time.monotonic()
         job.status = "checking"
-        try:
-            job.preview = read_invoice(job.path)
-        except InvoiceReadError:
-            pass  # the workflow reports it properly
         workflow = InvoiceWorkflow(self._database, self._agents, as_of=self._as_of)
         _, saved = process_and_log(workflow, job.path, self._log_dir, job.events.append)
         job.run_id = saved.name.split("_")[0]
