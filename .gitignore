@@ -1,0 +1,16 @@
+# Secrets: API keys live in .env and must never be committed
+.env
+.env.*
+!.env.example
+
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local databases, rebuilt from code
+*.db
+
+# Office lock files
+~$*
