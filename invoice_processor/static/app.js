@@ -231,25 +231,22 @@ function stepsFrom(events, record) {
   return steps;
 }
 
-const expanded = new Set(); // finished checks someone opened, kept while the page redraws
-
-// A finished check: one line, with the details behind an arrow.
-function checkRow(step, key) {
-  const node = el("details", { class: "check", open: expanded.has(key) },
-    el("summary", {}, icon({ ok: "check", hold: "hold", reject: "cross", skip: "skip" }[step.verdict]),
-      el("b", { text: STAGES[step.stage] }), icon("open", 18)),
-    ...step.lines.map((text) => el("p", { text })));
-  node.addEventListener("toggle", () => (node.open ? expanded.add(key) : expanded.delete(key)));
-  return node;
-}
-
-// A check that is running or still to come.
-function stepRow(step, mode) {
-  const mark = mode === "next" ? el("span", { class: "blank" }) : icon("arrow");
+function stepRow(step, mode = "done") {
+  const mark = mode === "next" ? el("span", { class: "blank" }) : icon(mode === "now" ? "arrow" : { ok: "check", hold: "hold", reject: "cross", skip: "skip" }[step.verdict]);
   return el("div", { class: `step ${mode}` }, mark,
     el("div", {},
       el(mode === "next" ? "span" : "b", { text: STAGES[step.stage] || "Decision" }),
       ...step.lines.map((text) => el("p", { text }))));
+}
+
+const expanded = new Set(); // invoices whose checks were opened, kept when the page redraws
+
+function checksOf(record) {
+  const node = el("details", { class: "checks", open: expanded.has(record.run_id) },
+    el("summary", {}, el("h2", { text: "How it was checked" }), icon("open", 18)),
+    ...stepsFrom(record.events, record).map((step) => stepRow(step)));
+  node.addEventListener("toggle", () => (node.open ? expanded.add(record.run_id) : expanded.delete(record.run_id)));
+  return node;
 }
 
 const backLink = () => el("a", { href: "#inbox", class: "link back", text: "Back to the list" });
@@ -314,8 +311,7 @@ function outcomeOf(record) {
     originalLink(record),
     ...(record.decision === "duplicate" ? skippedNote() : []),
     record.can_settle && settleButtons(record),
-    el("h2", { text: "How it was checked" }),
-    ...stepsFrom(record.events, record).map((step, i) => checkRow(step, `${record.run_id} ${i}`)),
+    checksOf(record),
     el("p", { class: "none" }, "File: ", record.original
       ? el("a", { class: "link", href: `/api/originals/${record.run_id}`, target: "_blank", rel: "noopener", text: record.source_file })
       : record.source_file)].filter(Boolean);
@@ -346,7 +342,7 @@ function progressOf(job) {
     el("progress", { max: order.length, value: at, ariaLabel: "Progress" }),
     el("p", { text: `Step ${Math.min(at + 1, order.length)} of ${order.length}` }),
     el("h2", { text: "Checks so far" }),
-    ...stepsFrom(job.events).map((step, i) => checkRow(step, `${job.id} ${i}`)),
+    ...stepsFrom(job.events).map((step) => stepRow({ ...step, lines: [] })),
     ...(waiting ? [] : next)];
 }
 
