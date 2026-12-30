@@ -83,10 +83,10 @@ def create_app(
         records = saved_results(log_dir)
         return jsonify(
             second_check_over=str(DEFAULT_SETTINGS.scrutiny_threshold),
-            inbox=str(desk.inbox.resolve()) if desk.inbox else None,
             on_hold=[_summary(r) for r in latest_with(records, Decision.HOLD)],
             paid=[_summary(r) for r in records if r["paid"]],
             rejected=[_summary(r) for r in latest_with(records, Decision.REJECT)],
+            skipped=[_summary(r) for r in latest_with(records, Decision.DUPLICATE)],
             history=[_summary(r) for r in records],
             total_paid=str(database.total_paid()),
         )

@@ -252,6 +252,8 @@ def test_starting_over_allows_paying_again_and_keeps_the_old_results(client, tmp
     name = "invoice_1001.txt"
     process(client, **bill(name))
     assert result_of(client, process(client, **bill(name))[1])["decision"] == "duplicate"
+    skipped = client.get("/api/state").json["skipped"]
+    assert [r["source_file"] for r in skipped] == [name]
     client.application.extensions["desk"].reset()
     state = client.get("/api/state").json
     assert (state["history"], state["total_paid"]) == ([], "0")

@@ -59,8 +59,8 @@ nav a[aria-current] { background: linear-gradient(var(--red), var(--red)) bottom
 #choose { border-width: 3px; padding: 12px 34px; font-size: 18px; }
 .pick { border-color: var(--line); padding: 7px 14px; margin-left: 6px; }
 .pick[aria-pressed=true] { border-color: var(--red); background: var(--tint); }
-#inbox-note { margin: 16px 0 32px; text-align: center; overflow-wrap: anywhere; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; }
+#inbox-note { margin: 16px 0; text-align: center; overflow-wrap: anywhere; }
+.two { margin-top: 32px; display: grid; grid-template-columns: 1fr 1fr; gap: 44px; }
 .title { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid var(--red); padding-bottom: 9px; }
 
 /* Rows of invoices */
@@ -85,6 +85,7 @@ nav a[aria-current] { background: linear-gradient(var(--red), var(--red)) bottom
 #list .row { padding: 9px 24px; }
 #list .row[aria-current] { background: var(--tint); }
 #list .none { padding: 14px 24px; border-bottom: 1px solid var(--line); }
+#list .meaning { padding: 9px 24px; font-size: 13.5px; border-bottom: 1px solid var(--line); }
 #paper { background: #f6f6f6; padding: clamp(16px, 2.2vw, 32px); }
 .sheet { background: #fff; border: 1px solid #d5d5d5; padding: 36px clamp(18px, 2.6vw, 38px); min-height: 100%; }
 .sheet .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-bottom: 34px; }
@@ -111,6 +112,7 @@ tr.marked td { background: var(--tint); border-top: 2px solid var(--red); border
 #outcome h1 svg { margin-left: -5px; }
 #outcome h2 { margin: 24px 0 10px; }
 #outcome h3 { margin: 20px 0 5px; }
+.lines + p { margin-top: 6px; }
 .lines p { padding: 8px 0; border-top: 1px solid var(--line); }
 progress { width: 100%; height: 8px; margin: 14px 0 4px; display: block; appearance: none; border: 0; background: var(--tint); }
 progress::-webkit-progress-bar { background: var(--tint); }
@@ -134,6 +136,7 @@ progress::-moz-progress-bar { background: var(--red); }
 #records thead tr { cursor: auto; }
 #records tbody tr:hover { background: #fef5f5; }
 .decision { display: flex; gap: 9px; align-items: center; font-weight: 700; }
+#records .meaning { display: block; font-size: 13.5px; }
 
 /* Pop-ups */
 dialog { margin: auto; border: 0; border-radius: 8px; padding: 26px 28px; width: 420px; max-width: calc(100vw - 32px); color: #000; }

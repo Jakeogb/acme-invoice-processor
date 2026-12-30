@@ -4,11 +4,12 @@
 const $ = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
 
+// The word, its symbol, and what it means for the person reading it.
 const DECISIONS = {
-  approve: ["Paid", "check"],
-  hold: ["On hold", "hold"],
-  reject: ["Rejected", "cross"],
-  duplicate: ["Skipped", "skip"],
+  approve: ["Paid", "check", "Passed every check"],
+  hold: ["On hold", "hold", "Not paid, a person needs to decide"],
+  reject: ["Rejected", "cross", "Not paid, too many problems"],
+  duplicate: ["Skipped", "skip", "Already paid, nothing to do"],
 };
 const ICONS = {
   check: "M4 11l5 5L17 5",
@@ -169,6 +170,8 @@ function sheet(invoice, { marks = [], callouts = [], decision = "hold" } = {}) {
 
 // --- The checks ---
 
+const isRepeat = (event) => event.stage === "validation" && event.message.startsWith("Rules say duplicate");
+
 function wording(event, record) {
   const message = event.message;
   if (event.stage === "review") return tidy(message.replace(/^VP agent says \w+: /, ""));
@@ -186,6 +189,7 @@ function wording(event, record) {
       .replace(/^Found it /, ""));
   }
   if (event.stage !== "validation") return tidy(message);
+  if (isRepeat(event)) return "Same vendor, number, items and total as a bill that was already paid.";
   if (event.verdict === "ok") return "Stock, prices, total and payment history all pass.";
   const blocking = record?.report?.findings.filter((f) => ["hold", "reject"].includes(f.severity)) || [];
   if (blocking.length) return blocking.map((f) => f.message).join(". ") + ".";
@@ -203,7 +207,7 @@ function stepsFrom(events, record) {
     if (!same) steps.push(step);
     step.lines.push(wording(event, record));
     // Results saved by earlier versions only say the verdict in words.
-    step.verdict = event.verdict || event.message.match(/ says? (hold|reject)\b/)?.[1] || step.verdict || "ok";
+    step.verdict = (isRepeat(event) && "skip") || event.verdict || event.message.match(/ says? (hold|reject)\b/)?.[1] || step.verdict || "ok";
   }
   const noticed = record?.report?.findings.filter((f) => f.severity === "warn" && f.code !== "duplicate") || [];
   const rules = steps.findLast((s) => s.stage === "validation");
@@ -212,7 +216,7 @@ function stepsFrom(events, record) {
 }
 
 function stepRow(step, mode = "done") {
-  const mark = mode === "next" ? el("span", { class: "blank" }) : icon(mode === "now" ? "arrow" : { ok: "check", hold: "hold", reject: "cross" }[step.verdict]);
+  const mark = mode === "next" ? el("span", { class: "blank" }) : icon(mode === "now" ? "arrow" : { ok: "check", hold: "hold", reject: "cross", skip: "skip" }[step.verdict]);
   return el("div", { class: `step ${mode}` }, mark,
     el("div", {},
       el(mode === "next" ? "span" : "b", { text: STAGES[step.stage] || "Decision" }),
@@ -220,6 +224,21 @@ function stepRow(step, mode = "done") {
 }
 
 const backLink = () => el("a", { href: "#inbox", class: "link back", text: "Back to the list" });
+
+// Why a repeat is skipped and not held, with a link to the payment it repeats.
+function skippedNote(record) {
+  const { vendor, invoice_number: number } = record.invoice;
+  const original = state.paid.find((r) => r.vendor === vendor && r.invoice_number === number);
+  return [
+    el("h3", { text: "What to do next" }),
+    el("div", { class: "lines" }, el("p", { text: "Nothing. The vendor already has the money." })),
+    original && el("p", {}, el("a", { class: "link", href: `#inbox/${original.run_id}`, text: "See the original payment" })),
+    el("h3", { text: "Why it is not on hold" }),
+    el("div", { class: "lines" },
+      el("p", { text: "On hold means the invoice is not paid and a person needs to decide. This one is an exact repeat, so there is nothing to decide." }),
+      el("p", { text: "If the items, prices or total had changed, it would be on hold." })),
+  ];
+}
 
 function outcomeOf(record) {
   const [word, mark] = DECISIONS[record.decision];
@@ -235,6 +254,7 @@ function outcomeOf(record) {
     el("div", { class: "lines" }, ...record.reasons.map((text) => el("p", { text: tidy(text) }))),
     record.next_steps?.length > 0 && el("h3", { text: "What to do next" }),
     record.next_steps?.length > 0 && el("div", { class: "lines" }, ...record.next_steps.map((text) => el("p", { text: tidy(text) }))),
+    ...(record.decision === "duplicate" ? skippedNote(record) : []),
     el("h2", { text: "How it was checked" }),
     ...stepsFrom(record.events, record).map((step) => stepRow(step)),
     el("p", { class: "none", text: `File: ${record.source_file}` })].filter(Boolean);
@@ -298,15 +318,13 @@ function drawAdd() {
     ? holds.slice(0, 3).map((r) => row(`#inbox/${r.run_id}`, "hold", r, tidy(r.reasons[0] || ""), { arrow: true }))
     : [el("p", { class: "none", text: "Nothing needs you right now." })]);
   fill("finished", finished, () => finished.length
-    ? finished.map((r) => row(`#inbox/${r.run_id}`, DECISIONS[r.decision][1], r, DECISIONS[r.decision][0], { arrow: true }))
+    ? finished.map((r) => row(`#inbox/${r.run_id}`, DECISIONS[r.decision][1], r, `${DECISIONS[r.decision][0]}: ${DECISIONS[r.decision][2].toLowerCase()}`, { arrow: true }))
     : [el("p", { class: "none", text: "Finished invoices will show up here." })]);
-  $("inbox-note").textContent = [
-    state.inbox && `Invoices saved to this folder are checked automatically: ${state.inbox}`,
-    activity.unsupported?.length && `These files in it can't be read: ${activity.unsupported.join(", ")}`,
-  ].filter(Boolean).join(". ");
+  const unread = activity.unsupported || [];
+  $("inbox-note").textContent = unread.length ? `These files in the inbox folder can't be read: ${unread.join(", ")}` : "";
 }
 
-const closed = new Set(["Paid", "Rejected"]); // list groups that are folded
+const closed = new Set(["Paid", "Rejected", "Skipped"]); // list groups that are folded
 
 function drawList(selected) {
   const jobs = active();
@@ -314,12 +332,14 @@ function drawList(selected) {
     ["On hold", "hold", state.on_hold],
     ["Paid", "check", state.paid],
     ["Rejected", "cross", state.rejected],
+    ["Skipped", "skip", state.skipped],
   ];
   const key = [selected, jobs.map((j) => [j.id, !!j.invoice]), activity.version, [...closed]];
   fill("list", key, () => {
-    const group = (name, count, rows) => {
+    const group = (name, count, rows, meaning) => {
       const node = el("details", { open: !closed.has(name) },
         el("summary", {}, `${name} (${count})`, icon("open", 18)),
+        meaning && el("p", { class: "meaning", text: meaning }),
         ...(rows.length ? rows : [el("p", { class: "none", text: "None yet" })]));
       node.querySelector("summary").addEventListener("click", () => {
         if (node.open) closed.add(name);
@@ -331,7 +351,8 @@ function drawList(selected) {
       jobs.length > 0 && group("Checking now", jobs.length, jobs.map((j) =>
         row(`#job/${j.id}`, "arrow", j.invoice || { vendor: j.source_file }, j.invoice ? numberOf(j.invoice) : "Waiting", { current: j.id === selected }))),
       ...groups.map(([name, mark, records]) => group(name, records.length, records.map((r) =>
-        row(`#inbox/${r.run_id}`, mark, r, numberOf(r), { current: r.run_id === selected })))),
+        row(`#inbox/${r.run_id}`, mark, r, numberOf(r), { current: r.run_id === selected })),
+        Object.values(DECISIONS).find(([word]) => word === name)[2])),
     ].filter(Boolean);
   });
 }
@@ -358,7 +379,7 @@ async function drawInbox(kind, id) {
 
   const shown = id || state.on_hold[0]?.run_id || state.history[0]?.run_id;
   if (id) {
-    const home = [["Paid", state.paid], ["Rejected", state.rejected]].find(([, records]) => records.some((r) => r.run_id === id));
+    const home = [["Paid", state.paid], ["Rejected", state.rejected], ["Skipped", state.skipped]].find(([, records]) => records.some((r) => r.run_id === id));
     if (home && $("list").dataset.opened !== id) closed.delete(home[0]);
     $("list").dataset.opened = id;
   }
@@ -398,13 +419,13 @@ function drawHistory() {
       return [el("p", { class: "none", text: state.history.length ? "No invoices match." : "Checked invoices will show up here." })];
     }
     const rows = records.map((r) => {
-      const [word, mark] = DECISIONS[r.decision];
+      const [word, mark, meaning] = DECISIONS[r.decision];
       const when = new Date(r.finished_at).toLocaleString("en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
       const line = el("tr", {},
         el("td", {}, el("b", { text: vendorOf(r) })),
         el("td", { text: numberOf(r) }),
         el("td", { class: "amount", text: money(r.total, r.currency) }),
-        el("td", {}, el("span", { class: "decision" }, icon(mark, 18), word)),
+        el("td", {}, el("span", { class: "decision" }, icon(mark, 18), word), el("span", { class: "meaning", text: meaning })),
         el("td", { text: when }),
         el("td", {}, el("a", { class: "decision", href: `#inbox/${r.run_id}` }, "Open", icon("arrow", 17))));
       line.addEventListener("click", () => { location.hash = `#inbox/${r.run_id}`; });

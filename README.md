@@ -114,7 +114,11 @@ Add `--offline` to the first two to run them without a key.
 | See every option | `.venv\Scripts\python main.py --help` |
 
 The database is created on first use. An invoice is only paid once, so running
-the same file again reports a duplicate.
+the same file again skips it as a duplicate.
+
+**Skipped is not the same as on hold.** Skipped means an exact repeat of a bill that was
+already paid, so there is nothing to do. On hold means it is not paid and a person needs
+to decide. A repeat with a different item, price or total goes on hold.
 
 You can also save files to the `inbox/` folder while the app is running. **That folder
 stands in for Acme's invoice email:** new files are checked without a click, then moved
